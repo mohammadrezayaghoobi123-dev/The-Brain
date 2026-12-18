@@ -105,6 +105,12 @@ test("caller-submitted audit events are explicitly marked external and cannot im
     assert.ok(event);
     assert.equal(event.action, "external.memory.deleted");
     assert.equal(JSON.parse(event.metaJson).memoryId, "forged-system-event");
+    assert.throws(
+      () => tools.audit_log(ctx, { action: "oversized", meta: { payload: "x".repeat(17 * 1024) } }),
+      (error: unknown) => Boolean(error && typeof error === "object" &&
+        (error as { status?: number; code?: string }).status === 413 &&
+        (error as { code?: string }).code === "AUDIT_METADATA_TOO_LARGE"),
+    );
   });
 });
 
