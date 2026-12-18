@@ -1,0 +1,124 @@
+# Tenant Directory Decision Receipt Contract v1
+
+**Status:** CANDIDATE / CONTRACT ONLY  
+**Applies to:** Worker Tenant Directory ↔ Backend Actor authorization  
+**Runtime status:** Not implemented; Actor routes remain disabled.
+
+## 1. Purpose and security boundary
+
+A Tenant Directory decision is currently an internal authorization result, not a cryptographic proof. Its `decisionId` is a trace identifier. Backend MUST NOT treat an unsigned Worker response, `decisionId`, HTTP header, caller-supplied digest, or cached JSON as an authenticated authorization receipt.
+
+This contract defines the minimum shape and verification order for a future signed decision receipt. It does not select or create a live signing key, KMS/HSM, JWKS endpoint, secret binding, or deployment.
+
+A valid receipt is necessary but not sufficient: Backend must independently authenticate the calling workload and Actor, derive the route action and resource descriptor, recompute the resource digest, enforce tenant/project scope, and atomically consume the request challenge with the protected operation.
+
+## 2. Cryptographic profile
+
+- Serialization: compact JWS.
+- Algorithm: exactly `ES256` (ECDSA P-256 with SHA-256); reject `none`, HS*, RS*, PS*, algorithm aliases, and algorithm negotiation.
+- JOSE header: exact `alg`, `kid`, and `typ=mb-directory-decision+jwt`; reject unknown critical headers, duplicate JSON members, non-canonical or malformed encodings, and oversized tokens.
+- Key source: issuer-pinned, HTTPS JWKS or a pinned key set with an authenticated rotation process. Never follow redirects. Bound response bytes, key count, curve, key use, algorithm, and refresh time.
+- Key lifecycle: unique `kid`; publish next public key before use; explicit activation/retirement/compromise state; fail closed when freshness or revocation cannot be established.
+- Private-key custody: approved KMS/HSM or remote signer only. No private key in Git, CI variables, developer workstation, Worker plaintext environment, or Backend config.
+
+Exact issuer URI, audience URI, JWKS URI, KMS/HSM provider, and key-rotation authority remain **UNRESOLVED**. They must be approved and versioned before implementation.
+
+## 3. Claims
+
+The payload is a closed schema. Unknown, missing, duplicated, wrongly typed, or extra claims are rejected. The following names are normative; exact issuer/audience values are deployment decisions and MUST NOT be guessed.
+
+| Claim | Requirement |
+|---|---|
+| `iss` | Exact configured Tenant Directory issuer |
+| `aud` | Exact Backend service audience; scalar string, not an array |
+| `sub` | Canonical OIDC-derived Actor principal ID |
+| `tenant_id` | Tenant selected by trusted Backend route context |
+| `scope` | Exactly `tenant` or `project` |
+| `project_id` | Required for project scope; absent for tenant scope |
+| `action` | Exact normalized route action |
+| `resource_digest` | Lowercase SHA-256 of the versioned canonical resource descriptor |
+| `effect` | Exactly `allow` or `deny`; only `allow` may proceed |
+| `decision_id` | Opaque Directory trace ID; not a proof by itself |
+| `membership_id` | Active Directory membership identifier |
+| `membership_version` | Positive safe integer |
+| `policy_version` | Exact policy version identifier |
+| `policy_rule_version` | Positive safe integer |
+| `policy_scope_epoch` | Positive safe integer |
+| `request_nonce` | High-entropy one-use challenge created by Backend |
+| `request_digest` | SHA-256 binding to the Backend's normalized method, route, action, tenant/project and resource descriptor |
+| `jti` | Globally unique receipt identifier |
+| `iat`, `nbf`, `exp` | Integer NumericDate claims with short bounded lifetime |
+
+No email, display name, role string from the caller, arbitrary identity header, or caller-supplied tenant/project value is an identity source. A receipt does not grant service workload identity and cannot replace the existing service bearer or authenticated service binding.
+
+## 4. Request challenge and resource binding
+
+1. Backend authenticates the workload and Actor independently.
+2. Backend derives tenant, project, action and resource descriptor from trusted route resolution, before any protected data query.
+3. Backend computes the canonical request digest and generates a cryptographically random, one-use `request_nonce`.
+4. Backend persists a bounded challenge record containing nonce, request digest, Actor, tenant/project, action and expiry. Challenge creation is authorization metadata only; it MUST NOT read or mutate protected business data.
+5. Backend sends the exact challenge and trusted context to the Directory over an authenticated workload channel.
+6. Directory independently verifies the Backend workload, reads membership/policy/epoch transactionally, and signs a receipt containing the challenge binding.
+7. Backend verifies the signature, exact issuer/audience, time bounds, Actor/tenant/project/action, digest, membership/policy versions and nonce. Backend recomputes the resource digest; it never accepts the receipt's digest as a substitute for local derivation.
+
+The challenge endpoint must not accept an arbitrary caller-selected nonce without authenticated Backend workload proof. The exact Backend-to-Directory workload authentication mechanism remains **UNRESOLVED**.
+
+## 5. Replay, atomicity and idempotency
+
+- Backend consumes the one-use challenge and records `(iss, jti)` under a uniqueness constraint in its authoritative transactional store.
+- For mutations, challenge consumption, receipt replay claim, idempotency record, protected mutation and trusted audit row MUST commit or roll back in one transaction.
+- For reads, challenge consumption, replay claim and protected read MUST share the same authoritative transaction boundary.
+- Duplicate or concurrent use of a nonce or `(iss,jti)` is rejected.
+- Safe retries use a fresh challenge and receipt plus the existing scoped idempotency key. A replay returns only the original response for the same tenant/project/action/request fingerprint.
+- A conflicting fingerprint returns conflict without disclosing the prior result.
+- Replay/challenge records are retained at least until receipt expiry plus maximum clock skew and retry margin.
+- If the deployed SQLite topology cannot provide a single authoritative transaction across replicas, Actor-scoped operations remain disabled. A process-local cache is not a replay store.
+
+## 6. Revocation and freshness
+
+- Directory checks active membership and current policy inside one transaction at receipt issuance.
+- Receipt lifetime must be short and bounded; proposed upper bound is 30 seconds, subject to an explicit revocation SLO and clock-skew budget.
+- Backend MUST reject expired/future-dated receipts and stale membership/policy versions.
+- A policy epoch or membership version mismatch rejects the receipt.
+- If the required Directory freshness or key-set freshness cannot be established, fail closed.
+- A receipt is not a long-lived capability and cannot be cached for later unrelated requests.
+
+The final lifetime, clock-skew allowance, maximum revocation propagation, and emergency key-revocation SLO remain **UNRESOLVED** and require evidence before activation.
+
+## 7. Required acceptance tests
+
+The cross-repository suite MUST prove:
+
+1. Valid ES256 receipt for exact Backend challenge is accepted.
+2. Wrong key, wrong curve, wrong algorithm, `none`, HS/RS confusion, malformed JOSE, duplicate members, unknown/retired/compromised `kid`, invalid JWKS, redirects and oversized JWKS are rejected.
+3. Wrong issuer, audience, Actor, workload, tenant, project, action, scope or request digest is rejected.
+4. Missing, malformed, future, expired, overlong and boundary timestamps are rejected.
+5. Duplicate, concurrent, consumed, expired or low-entropy challenge and `jti` values are rejected.
+6. Directory deny, missing membership, suspended/revoked membership, stale membership version, changed policy and changed epoch are rejected.
+7. Resource digest is recomputed by Backend and mismatches are rejected before protected SQL/object-existence probes.
+8. Directory timeout, key refresh timeout, replay-store failure and malformed Directory response fail closed.
+9. A fresh receipt plus same scoped idempotency key returns only the original result; conflicting payload and cross-tenant collision do not disclose data.
+10. Transaction instrumentation proves challenge consumption, replay claim, mutation/read and audit atomicity.
+11. Existing Service Principal-only paths cannot impersonate an Actor.
+12. No protected SQL, search, stats aggregation or object-existence probe occurs before all authorization gates pass.
+
+## 8. Implementation order and gates
+
+1. Freeze issuer/audience, workload authentication, signer custody, JWKS rotation, challenge storage and replay transaction design.
+2. Add failing Backend verifier/challenge tests using ephemeral test-only ES256 keys; never commit or persist test private keys.
+3. Add failing Worker issuance tests at the Directory boundary; keep production signing disabled.
+4. Implement signer/verifier adapters behind explicit unavailable-by-default configuration.
+5. Add cross-repository conformance vectors for claims, canonicalization and request binding.
+6. Prove Backend challenge/replay transaction topology, including concurrent requests and process restart.
+7. Run exact-SHA CI, full-history secret scan and disposable staging tests after authorized configuration exists.
+8. Enable Actor routes only after every gate is evidenced.
+
+## 9. Current evidence and disposition
+
+- Worker PR #750 implements tenant-level policy evaluation, provisioning and atomic policy invalidation, but its returned decision is still an internal object; it is not a signed Backend-verifiable receipt.
+- Worker PR #750 exact implementation head `d86c2880b9a5138da4fdd93ccf29e3c1198cad11` passed Connector CI run `50409502214`: 200/200 tests, npm audit 0 vulnerabilities, syntax and Wrangler checks.
+- Worker PR #750 full-history scan run `50409502178` failed on 17 historical `generic-api-key` matches after scanning 10,351 commits. PR-diff scan found no new leaks. This is not a clean full-history result.
+- Backend PR #3 remains documentation-only and does not implement a verifier, challenge store, or Actor route.
+- No live signer, secret, Access application, key binding, deployment or Production change exists.
+
+**Disposition: CANDIDATE / DESIGN ONLY. Actor routes remain disabled.**
