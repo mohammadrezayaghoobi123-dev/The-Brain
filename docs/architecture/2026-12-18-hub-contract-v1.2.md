@@ -71,7 +71,7 @@ STDIO's local development principal is separately provisioned with `npm run prov
 
 Backend local verification on Node 22.14.0:
 - TypeScript compilation: PASS.
-- 31 Node tests: PASS, including audit-failure rollback, audit immutability, cross-tenant access denial, project enumeration restrictions and idempotency after database close/reopen.
+- 33 Node tests: PASS, including audit-failure rollback, audit immutability, cross-tenant access denial, project enumeration restrictions, idempotency after database close/reopen, rejection of repeated query parameters, and masking of internal SQLite error codes.
 - SQLite v2 migration from fresh and legacy schemas: PASS.
 - Full entry persistence: PASS.
 - Idempotency replay and conflict: PASS.
