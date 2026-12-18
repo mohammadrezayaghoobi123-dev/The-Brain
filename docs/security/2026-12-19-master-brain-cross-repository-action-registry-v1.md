@@ -313,8 +313,34 @@ A source-level pass over `The-Brain/src/tools.ts` at PR #2 head `21f3797dcd5f780
 These current runtime semantics are distinct from the future proposed Actor action scopes in §3.2. The registry must not be read as enabling these future Actor capabilities.
 
 
-## 17. Tenant-level Directory extension contract
+## 17. Tenant-level Directory extension implementation status
 
-The detailed design contract is in `docs/security/2026-12-19-tenant-level-authorization-extension-v1.md`. It specifies a separate `authorizeTenantAction` method, a separate tenant policy table and epoch table, assertion-bound policy provisioning, a schema-v3 additive migration, and adversarial Directory/Backend tests.
+Worker PR #750 implements the first runtime slice of the tenant-level extension described in `docs/security/2026-12-19-tenant-level-authorization-extension-v1.md`:
 
-This is a proposed interface and schema only. Existing project-level authorization remains unchanged. No runtime method, Durable Object migration, or Backend Actor route is implemented by this document.
+- additive Directory schema v3 with separate tenant action policy and epoch tables;
+- `authorizeTenantAction`, `upsertTenantPolicy`, and tenant-bound adapters;
+- compare-and-swap policy versioning, append-only audit provenance, and monotonic tenant-action epochs;
+- atomic invalidation of active tenant policies on membership suspension or revocation.
+
+Exact Worker implementation head: `d86c2880b9a5138da4fdd93ccf29e3c1198cad11`; Connector CI run `50409502214` passed 200/200 tests across 27 files, npm audit 0 vulnerabilities, syntax and Wrangler checks.
+
+This does **not** establish a cryptographically authenticated Backend decision. Directory `decisionId` remains a trace identifier; Backend MUST NOT treat the internal decision object as a signed receipt. Worker PR #750 remains Draft and stacked on PR #744. No Actor tenant route is enabled.
+
+## 18. Directory decision receipt and Backend verification gate
+
+The candidate receipt contract is specified in `docs/security/2026-12-19-directory-decision-receipt-contract-v1.md`. It defines the ES256 compact-JWS profile, closed claim schema, Backend-generated one-use request challenge, request/resource binding, short-lived validity, key rotation, replay claim, and transaction atomicity requirements.
+
+The following are explicit blockers, not assumptions:
+
+- exact issuer and Backend audience identifiers;
+- authenticated Backend-to-Directory workload channel;
+- approved KMS/HSM or remote signer and key lifecycle;
+- authenticated JWKS distribution and emergency revocation;
+- Backend challenge/replay storage sharing the authoritative transaction with protected operations;
+- revocation SLO, clock skew, and maximum receipt lifetime.
+
+The contract is design-only. No private key, signer, JWKS endpoint, challenge store, verifier, Directory issuance endpoint, or Backend Actor runtime is implemented. Actor routes remain disabled until the complete cross-repository chain passes adversarial tests.
+
+## 19. Current security scan disposition
+
+Worker PR #750 full-history run `50409502178` completed with failure: 10,351 commits scanned and 17 historical `generic-api-key` baseline matches. The PR-diff scan found no new matches, and the merge-resolution scanner completed with 242 merge commits covered, 241 eligible, zero unsupported, and zero unscanned. The full-history baseline is **not clean**; its historical contexts must be revalidated. Do not describe this scan as passed.
