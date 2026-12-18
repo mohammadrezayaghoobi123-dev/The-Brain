@@ -199,3 +199,14 @@ npm run provision:service
 Provisioning is transactional and idempotent. It creates only missing records, never upgrades an existing admin user, and records an audit event when it creates the service principal. Backend startup does not silently seed or modify identities. If a configured user/project conflicts with the requested scope, provisioning fails without overwriting existing rows.
 
 For local STDIO development only, run `npm run provision:local` explicitly before starting a fresh database. Existing legacy databases are preserved by the additive migration.
+
+
+## Hub service credential mapping
+
+The Hub and Backend use different environment-variable names for the same shared service credential:
+
+- Backend process: set API_TOKEN (minimum 32 characters).
+- MCP Hub process: set BRAIN_API_KEY to the exact same secret value.
+- MCP Hub BRAIN_API_URL: set to the Backend base URL.
+
+The credential authenticates the Hub workload as the Backend's one configured service principal. It does not authenticate an end-user Actor and must not be used as proof of a human identity. Keep the secret in the respective runtime secret stores; never commit it or copy it into repository configuration. This feature branch does not provision or change any live secret.
