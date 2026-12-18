@@ -165,3 +165,37 @@ npm run dev:stdio
 ## License
 
 MIT - activi-dev
+
+
+## Master Brain MCP Hub Contract v1.2
+
+The Backend exposes the additive Hub-compatible API under `/api/brain/*` while retaining the legacy `/api/memory/*` routes.
+
+| Method | Endpoint | Behavior |
+|---|---|---|
+| GET | `/api/brain/health` | Public health; no identity data |
+| POST | `/api/brain/entries` | Full BrainEntry persistence with durable receiver-side Idempotency-Key |
+| GET | `/api/brain/search` | Keyword search with exact type and AND tag filters |
+| GET | `/api/brain/recent` | Direct BrainEntry array |
+| GET | `/api/brain/stats` | Hub-compatible stats fields |
+| DELETE | `/api/brain/entries/:id` | Audited soft delete |
+
+Contract v1.2 currently supports **keyword** search only. Requests for `semantic` or `hybrid` return HTTP 501 with `UNSUPPORTED_SEARCH_MODE`; these modes must not be advertised as available until a real search engine is implemented.
+
+### Explicit service-principal provisioning
+
+Set these variables before provisioning:
+
+- `BRAIN_API_ORG_ID`, `BRAIN_API_ORG_NAME`
+- `BRAIN_API_USER_ID`, `BRAIN_API_USER_EMAIL`
+- `BRAIN_API_PROJECT_ID`, `BRAIN_API_PROJECT_NAME`
+
+Then run:
+
+```bash
+npm run provision:service
+```
+
+Provisioning is transactional and idempotent. It creates only missing records, never upgrades an existing admin user, and records an audit event when it creates the service principal. Backend startup does not silently seed or modify identities. If a configured user/project conflicts with the requested scope, provisioning fails without overwriting existing rows.
+
+For local STDIO development only, run `npm run provision:local` explicitly before starting a fresh database. Existing legacy databases are preserved by the additive migration.

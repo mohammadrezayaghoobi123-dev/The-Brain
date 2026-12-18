@@ -1,0 +1,105 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import Database from "better-sqlite3";
+import { test } from "node:test";
+import { openDb } from "./db.js";
+
+function withTempDb(run: (file: string) => void): void {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "the-brain-db-test-"));
+  const file = path.join(dir, "brain.sqlite");
+  try {
+    run(file);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+function createLegacyDatabase(file: string): void {
+  const db = new Database(file);
+  db.pragma("foreign_keys = ON");
+  db.exec(`
+    CREATE TABLE orgs (id TEXT PRIMARY KEY, name TEXT NOT NULL, createdAt TEXT NOT NULL DEFAULT (datetime('now')));
+    CREATE TABLE users (id TEXT PRIMARY KEY, orgId TEXT NOT NULL, email TEXT NOT NULL, role TEXT NOT NULL, createdAt TEXT NOT NULL DEFAULT (datetime('now')), FOREIGN KEY(orgId) REFERENCES orgs(id));
+    CREATE TABLE projects (id TEXT PRIMARY KEY, orgId TEXT NOT NULL, name TEXT NOT NULL, description TEXT, createdAt TEXT NOT NULL DEFAULT (datetime('now')), FOREIGN KEY(orgId) REFERENCES orgs(id));
+    CREATE TABLE memories (id TEXT PRIMARY KEY, orgId TEXT NOT NULL, projectId TEXT NOT NULL, userId TEXT NOT NULL, type TEXT NOT NULL, content TEXT NOT NULL, tags TEXT NOT NULL DEFAULT '[]', createdAt TEXT NOT NULL DEFAULT (datetime('now')), FOREIGN KEY(orgId) REFERENCES orgs(id), FOREIGN KEY(projectId) REFERENCES projects(id), FOREIGN KEY(userId) REFERENCES users(id));
+    CREATE TABLE audit (id TEXT PRIMARY KEY, orgId TEXT NOT NULL, projectId TEXT NOT NULL, userId TEXT NOT NULL, action TEXT NOT NULL, metaJson TEXT NOT NULL DEFAULT '{}', createdAt TEXT NOT NULL DEFAULT (datetime('now')), FOREIGN KEY(orgId) REFERENCES orgs(id), FOREIGN KEY(projectId) REFERENCES projects(id), FOREIGN KEY(userId) REFERENCES users(id));
+    INSERT INTO orgs(id,name) VALUES ('org-a','A');
+    INSERT INTO users(id,orgId,email,role) VALUES ('user-a','org-a','a@example.invalid','service');
+    INSERT INTO projects(id,orgId,name) VALUES ('project-a','org-a','A');
+    INSERT INTO memories(id,orgId,projectId,userId,type,content,tags) VALUES ('memory-a','org-a','project-a','user-a','decision','legacy content','["legacy"]');
+  `);
+  db.close();
+}
+
+test("fresh database receives versioned additive schema without implicit tenant seeds", () => {
+  withTempDb((file) => {
+    const db = openDb(file);
+    try {
+      assert.equal(db.pragma("user_version", { simple: true }), 2);
+      assert.equal(db.pragma("foreign_keys", { simple: true }), 1);
+      const columns = db.prepare("PRAGMA table_info(memories)").all() as Array<{ name: string }>;
+      const names = new Set(columns.map((column) => column.name));
+      for (const name of ["summary", "sourceJson", "metadataJson", "deletedAt", "deletedBy"]) {
+        assert.ok(names.has(name), `missing memories.${name}`);
+      }
+      assert.equal((db.prepare("SELECT COUNT(*) AS count FROM orgs").get() as { count: number }).count, 0);
+      assert.ok(db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='idempotency_records'").get());
+    } finally {
+      db.close();
+    }
+  });
+});
+
+test("unversioned legacy database upgrades without losing existing rows", () => {
+  withTempDb((file) => {
+    createLegacyDatabase(file);
+    const db = openDb(file);
+    try {
+      assert.equal(db.pragma("user_version", { simple: true }), 2);
+      const row = db.prepare("SELECT id, content, tags, summary, sourceJson FROM memories WHERE id='memory-a'").get() as {
+        id: string; content: string; tags: string; summary: string | null; sourceJson: string | null;
+      };
+      assert.deepEqual(row, {
+        id: "memory-a",
+        content: "legacy content",
+        tags: '["legacy"]',
+        summary: null,
+        sourceJson: null,
+      });
+      assert.deepEqual(db.pragma("foreign_key_check"), []);
+    } finally {
+      db.close();
+    }
+  });
+});
+
+test("migration is idempotent across repeated opens", () => {
+  withTempDb((file) => {
+    const first = openDb(file);
+    first.close();
+    const second = openDb(file);
+    try {
+      assert.equal(second.pragma("user_version", { simple: true }), 2);
+      assert.equal((second.prepare("SELECT COUNT(*) AS count FROM idempotency_records").get() as { count: number }).count, 0);
+    } finally {
+      second.close();
+    }
+  });
+});
+
+test("unknown unversioned database shape fails closed without stamping a version", () => {
+  withTempDb((file) => {
+    const raw = new Database(file);
+    raw.exec("CREATE TABLE memories (id TEXT PRIMARY KEY, unrelated TEXT)");
+    raw.close();
+    assert.throws(() => openDb(file), /legacy schema|unsupported|migration/i);
+    const verify = new Database(file);
+    try {
+      assert.equal(verify.pragma("user_version", { simple: true }), 0);
+    } finally {
+      verify.close();
+    }
+  });
+});
