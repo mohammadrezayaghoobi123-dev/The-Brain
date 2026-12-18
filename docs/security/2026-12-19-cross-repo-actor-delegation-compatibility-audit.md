@@ -112,3 +112,46 @@ The Worker must not forward the raw Access ID token as Backend delegation. The e
 The Worker already verifies Access OIDC identity and has a usable Tenant Directory membership/policy decision surface. The missing critical bridge is not another OIDC verifier: it is a trusted, independently authenticated Gateway-to-Backend delegation issuer plus a Backend-callable fresh Directory decision path, common resource canonicalization, and atomic replay enforcement.
 
 Do not describe the Worker-to-Backend Actor chain as implemented, operational, or production-ready until those missing pieces and exact-head cross-repository tests are proven.
+
+
+## 8. MCP Hub and independent Security Engine boundary
+
+### 8.1 MCP Hub current contract
+
+The inspected MCP Hub default branch is `main` at commit `07c0a5c392a50fbd1b4adde93be033f406e76243`.
+
+Source evidence:
+- `src/brain/client.ts` (blob `847199aa1f0c623749227e5ecb1c4b2132e5d6f2`) attaches only `Authorization: Bearer <BRAIN_API_KEY>` to protected Backend requests.
+- `CONTRACTS/api_contract.md` (blob `dc6013c1bd578cfd9a93aaac0c9664792c590377`) documents the same shared Bearer contract for every protected Brain route.
+- The request body can contain optional `project` and `user_id` metadata, but those fields are not authenticated Actor claims and must not be used for authorization.
+- No Actor assertion, delegation chain, tenant-bound authorization context, or per-request identity exchange is present in the inspected HTTP client contract.
+
+**Consequence:** Even after a Gateway signer exists, Hub cannot become Actor-aware merely by changing Backend verification. Hub must obtain a trusted delegated assertion from an approved issuer and forward it over a dedicated, non-caller-controlled channel while retaining independent workload authentication. Until that is implemented, the existing Hub integration remains service-bearer-only.
+
+### 8.2 Independent Trusted Security Engine
+
+The inspected repository `mohammadrezayaghoobi123-dev/master-brain-security-engine` at default-branch commit `1a4efaf72683c1b3309030e663d79cf22d50a1e8` has a README blob `09e0a249a780ed7d53c47b128063734b048523ff` that explicitly describes a bootstrap-only state:
+- scanner code is not implemented;
+- workflow dispatch is not implemented;
+- Sigstore signing is not implemented;
+- target-object intake is not implemented;
+- the engine does not publish authoritative GitHub Check Runs.
+
+Its README also states that target PR source repositories are untrusted data sources and must not be executed, imported, installed, or built by the trusted engine.
+
+**Consequence:** The independent security/evidence plane is an architecture/bootstrap repository, not an operational verification authority today. It cannot currently be counted as an independent gate, signer, or source of release PASS evidence. Any future integration must preserve its stated isolation model and bind evidence to immutable repository, PR, base/head SHA, policy digest, scanner digest, and run identity.
+
+### 8.3 Current end-to-end chain status
+
+| Boundary | Observed state | Integration status |
+|---|---|---|
+| Access OIDC → Worker Actor | Verifier and OAuth upstream code present on Draft PR #744; automated tests pass | Code-supported; live staging unknown |
+| Worker Actor → Tenant Directory | Membership and policy evaluation interfaces present | Code-supported; deployment and operational freshness unknown |
+| Worker → Backend delegation issuer | No implementation found | Missing |
+| MCP Hub → Backend Actor propagation | Shared Bearer only | Missing |
+| Backend → fresh Directory decision | No Backend-callable trusted broker/API evidenced | Missing |
+| Backend SQL → tenant/project scope | Current Backend candidate uses fixed service context | Not Actor-dynamic |
+| Trusted Security Engine → independent release evidence | Bootstrap only | Not operational |
+| Artifact Authority / task-linked proof | Not established by this audit | Unknown |
+
+This means the present system is not an end-to-end federated Actor architecture. Passing component tests must not be aggregated into an end-to-end PASS.
