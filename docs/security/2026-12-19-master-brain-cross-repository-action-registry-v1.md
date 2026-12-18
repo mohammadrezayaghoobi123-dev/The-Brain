@@ -56,9 +56,9 @@ The Worker currently binds its authorization request to the fixed allowed reposi
 | `GET /api/brain/stats` | `brain.entry.stats` | Project | `{schema:"mb.resource.v1",type:"brain_entry_aggregate",operation:"stats"}` | Static Service Principal only |
 | `GET /api/brain/recent` | `brain.entry.recent` | Project | `{schema:"mb.resource.v1",type:"brain_entry_collection",operation:"recent",filtersDigest}` | Static Service Principal only |
 | `DELETE /api/brain/entries/:id` | `brain.entry.delete` | Project | `{schema:"mb.resource.v1",type:"brain_entry",id` | Static Service Principal only |
-| `GET /api/projects` | `project.list` | Tenant | `{schema:"mb.resource.v1",type:"project_collection",operation:"list"}` | Static Service Principal only |
-| `POST /api/projects` | `project.create` | Tenant | `{schema:"mb.resource.v1",type:"project_collection",operation:"create",requestDigest}` | Static Service Principal only; tenant-admin decision interface missing |
-| `GET /api/audit` | `audit.read` | Project or tenant, policy-dependent | `{schema:"mb.resource.v1",type:"audit_collection",filtersDigest}` | Static Service Principal only; scope must be made explicit |
+| `GET /api/projects` | `project.list` | Proposed Actor scope: Tenant; current service path: Project | `{schema:"mb.resource.v1",type:"project_collection",operation:"list"}` | Static Service Principal returns only its configured project because role is `service`; it does not enumerate tenant projects |
+| `POST /api/projects` | `project.create` | Tenant | `{schema:"mb.resource.v1",type:"project_collection",operation:"create",requestDigest}` | Current service context is rejected by `project_create` because it requires role `admin`; route is not available to the configured Service Principal |
+| `GET /api/audit` | `audit.read` | Project | `{schema:"mb.resource.v1",type:"audit_collection",filtersDigest}` | Current SQL predicate is exactly `orgId = ctx.orgId AND projectId = ctx.projectId`; no tenant-wide enumeration |
 | `POST /api/audit/log` | `audit.ingest` | Workload | `{schema:"mb.resource.v1",type:"external_audit_event",eventDigest}` | Workload-only external ingestion; body is untrusted provenance metadata |
 
 `queryDigest`, `filtersDigest`, `requestDigest`, and `eventDigest` are SHA-256 hex digests of their respective canonical descriptors/payloads. Their exact input schemas must be frozen in shared test vectors before implementation. They are not caller-provided authorization evidence: the receiving service recomputes them.
@@ -299,3 +299,15 @@ PR #2 head `21f3797dcd5f780c85cbcdd96fac5d67ac5f5828` CI run `50372938710` compl
 ## 15. Canonicalization evidence pointer
 
 The source-derived Worker positive vectors and required rejection cases are recorded in `docs/security/2026-12-19-canonicalization-conformance-vectors-v1.md`. These vectors establish the intended byte sequence and digest fixtures for future executable tests; they do not establish that Backend and Worker currently pass them. Existing Backend idempotency hashes remain unchanged.
+
+
+## 16. Backend project and audit scope correction from implementation
+
+A source-level pass over `The-Brain/src/tools.ts` at PR #2 head `21f3797dcd5f780c85cbcdd96fac5d67ac5f5828` establishes:
+
+- `project_list`: when `ctx.role !== "admin"`, returns only the row matching both configured `orgId` and configured `projectId`. The current HTTP Service Principal role is `service`, so it does not enumerate all projects in the tenant. Tenant-wide Actor `project.list` remains a future policy-controlled capability.
+- `project_create`: explicitly throws 403 unless `ctx.role === "admin"`. The HTTP Service Principal is fixed to role `service`, so this route is denied for the current service principal. No current runtime project-create capability is claimed.
+- `audit_list`: SQL scopes rows by both configured `orgId` and `projectId`; classify it as Project scope, not tenant-wide.
+- BrainEntry create/search/recent/stats/delete and legacy memory methods use the fixed service context's `orgId` and `projectId`. They are currently service-scoped and project-bound; Actor-specific dynamic scope is not implemented.
+
+These current runtime semantics are distinct from the future proposed Actor action scopes in §3.2. The registry must not be read as enabling these future Actor capabilities.
