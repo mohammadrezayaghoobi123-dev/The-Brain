@@ -225,9 +225,13 @@ test("idempotency replay after soft-delete is never reported as a successful sav
       method: "POST", headers, body: JSON.stringify(payload),
     });
     assert.equal(
-      replay.ok,
-      false,
+      replay.status,
+      409,
       "a tombstoned idempotency result must not be returned as a successful save",
+    );
+    assert.equal(
+      (await replay.json() as { code: string }).code,
+      "IDEMPOTENCY_RESULT_TOMBSTONED",
     );
 
     const recent = await fetch(baseUrl + "/api/brain/recent", {
