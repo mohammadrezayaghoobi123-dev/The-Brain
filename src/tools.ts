@@ -222,8 +222,31 @@ export function createTools(db: DB) {
           if (existing.requestHash !== hash) {
             throw new RouteError(409, "IDEMPOTENCY_KEY_REUSED", "Idempotency-Key was already used with a different request");
           }
+          const replayEntry = JSON.parse(existing.responseJson) as BrainEntry;
+          const persisted = db.prepare(`
+            SELECT deletedAt FROM memories
+            WHERE id = ? AND orgId = ? AND projectId = ?
+          `).get(replayEntry.id, ctx.orgId, ctx.projectId) as {
+            deletedAt: string | null;
+          } | undefined;
+
+          if (!persisted) {
+            throw new RouteError(
+              409,
+              "IDEMPOTENCY_RESULT_UNAVAILABLE",
+              "The original idempotent result is no longer available",
+            );
+          }
+          if (persisted.deletedAt !== null) {
+            throw new RouteError(
+              409,
+              "IDEMPOTENCY_RESULT_TOMBSTONED",
+              "The original idempotent result was deleted and cannot be replayed as an active save",
+            );
+          }
+
           return {
-            entry: JSON.parse(existing.responseJson) as BrainEntry,
+            entry: replayEntry,
             status: existing.responseStatus,
             replayed: true,
           };
