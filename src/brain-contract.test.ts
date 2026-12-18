@@ -116,7 +116,7 @@ test("delete of an unknown or cross-scope entry is indistinguishable and returns
   });
 });
 
-test("stats expose source counts, nullable lastUpdated, and database plus WAL footprint", () => {
+test("stats expose source counts, nullable lastUpdated, and scoped payload size", () => {
   withTools((tools) => {
     const stats = tools.brain_entry_stats(ctx);
     assert.equal(stats.totalEntries, 0);
@@ -128,6 +128,31 @@ test("stats expose source counts, nullable lastUpdated, and database plus WAL fo
     assert.equal(populated.entriesBySource.manual, 1);
     assert.equal(typeof populated.storageSize, "string");
     assert.ok(populated.lastUpdated);
+  });
+});
+
+test("tenant stats size does not change when another tenant stores a large entry", () => {
+  withTools((tools, _dbPath, db) => {
+    tools.brain_entry_create(ctx, entry);
+    const before = tools.brain_entry_stats(ctx).storageSize;
+
+    db.prepare("INSERT INTO orgs(id,name) VALUES (?,?)").run("org-b", "B");
+    db.prepare("INSERT INTO users(id,orgId,email,role) VALUES (?,?,?,?)")
+      .run("user-b", "org-b", "b@example.invalid", "service");
+    db.prepare("INSERT INTO projects(id,orgId,name) VALUES (?,?,?)")
+      .run("project-b", "org-b", "B");
+    db.prepare(`
+      INSERT INTO memories
+        (id,orgId,projectId,userId,type,content,tags,createdAt,summary,sourceJson,metadataJson)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?)
+    `).run(
+      "large-foreign-entry", "org-b", "project-b", "user-b", "decision",
+      "x".repeat(250_000), "[]", new Date().toISOString(), null,
+      JSON.stringify({ tool: "manual" }), null,
+    );
+
+    const after = tools.brain_entry_stats(ctx).storageSize;
+    assert.equal(after, before, "another tenant's payload must not affect this tenant's reported size");
   });
 });
 
