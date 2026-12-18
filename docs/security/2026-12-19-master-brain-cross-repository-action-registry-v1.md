@@ -181,7 +181,7 @@ For v1 interoperability, the registry names the existing Worker behavior `mb-can
 - bounded arrays, keys, nodes, depth, and encoded bytes;
 - SHA-256 over UTF-8 canonical bytes, lowercase hexadecimal output.
 
-Do not relabel this as RFC 8785 unless a complete differential suite proves equivalence for the accepted input domain. The Worker implementation's current hard limits must be extracted into shared test vectors rather than silently changed.
+Do not relabel this as RFC 8785 unless a complete differential suite proves equivalence for the accepted input domain. Source-derived positive and negative fixtures are recorded in `docs/security/2026-12-19-canonicalization-conformance-vectors-v1.md`; they are not yet executed cross-runtime. The Worker implementation's current hard limits must be extracted into shared executable tests rather than silently changed. Backend `brain-entry-request-v1` idempotency hashing is a distinct domain-separated purpose and MUST NOT be reused as a Directory resource digest.
 
 Every repository must pass the same golden vectors, including:
 - nested objects with reordered keys;
@@ -294,3 +294,8 @@ PR #1 is OPEN / DRAFT / UNMERGED. Its head commit is `e5c230f10ef58f569472ec757a
 
 PR #2 head `21f3797dcd5f780c85cbcdd96fac5d67ac5f5828` CI run `50372938710` completed successfully. PR #3 head `20e1d55257d2384db784cb5ec416fe3726692fb2` CI run `50405986569` completed successfully; Node 22 and Node 24 jobs both passed build, tests, and dependency audit. These results validate the tested branch snapshots, not deployment or main-branch remediation.
 
+
+
+## 15. Canonicalization evidence pointer
+
+The source-derived Worker positive vectors and required rejection cases are recorded in `docs/security/2026-12-19-canonicalization-conformance-vectors-v1.md`. These vectors establish the intended byte sequence and digest fixtures for future executable tests; they do not establish that Backend and Worker currently pass them. Existing Backend idempotency hashes remain unchanged.
