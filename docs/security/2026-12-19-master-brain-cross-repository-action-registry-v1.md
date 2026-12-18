@@ -1,0 +1,241 @@
+# Master Brain Cross-Repository Action Registry v1
+
+**Date:** 2026-12-19  
+**Status:** PROPOSED CANONICAL CONTRACT / NOT RUNTIME ENFORCEMENT  
+**Owner candidate:** Backend / Worker identity contract  
+**Applies to:** Chat-gpt Worker Tenant Directory, The-Brain Backend, MCP Hub, and future Ledger/Scheduler/Executor/Artifact Authority adapters.
+
+## 1. Purpose and invariants
+
+This registry defines stable action identifiers, authorization scope, resource descriptor shapes, and migration boundaries. It prevents each service from inventing its own interpretation of "read", "write", "admin", or resource identity.
+
+Normative invariants:
+
+1. An action identifier is exact, case-sensitive, versioned by this registry, and never wildcarded.
+2. Authorization inputs are the authenticated Actor, authenticated Workload, Tenant, optional Project, Action, and canonical Resource.
+3. Caller-supplied tenant/project/resource selectors select a target only; they never prove access.
+4. Project-scoped actions require an existing canonical project ID and a current Directory decision.
+5. Tenant-scoped actions MUST use a tenant-level authorization interface. They MUST NOT fabricate a project ID, use a magic project sentinel, or inherit admin from a service principal.
+6. Workload-only operations remain workload-only; Actor identity in an untrusted payload does not change their provenance.
+7. Legacy operations remain service-only until an explicit migration is approved and tested.
+8. Unknown action, resource schema version, authorization scope, or policy result means deny.
+9. Authorization must complete before protected SQL, object existence checks, GitHub API reads/writes, or data-dependent response differences.
+10. Each mutation and its trusted audit record must be transactionally bound to the same verified authorization context.
+
+## 2. Action identifier grammar
+
+Action identifiers use lowercase dot-separated namespaces:
+
+`<domain>.<resource>.<verb>`
+
+Examples: `brain.entry.create`, `project.read`, `project.create`, `audit.read`.
+
+- No wildcard actions.
+- No implicit action inheritance.
+- No role-name-to-action conversion in service code.
+- Any rename or semantic change requires a new registry version and compatibility tests.
+- Existing Worker action identifiers are retained exactly where already deployed in source: `project.read` and `project.create_pr`.
+
+## 3. Canonical action registry
+
+### 3.1 Existing Worker actions
+
+| Action ID | Scope | Existing source use | Resource descriptor v1 | Disposition |
+|---|---|---|---|---|
+| `project.read` | Project | `project_inspect`, `read_project_file` | See §4.1 | Existing; retain |
+| `project.create_pr` | Project | `create_change_pr` | See §4.2 | Existing; retain |
+
+The Worker currently binds its authorization request to the fixed allowed repository `mohammadrezayaghoobi123-dev/Chat-gpt`. The registry preserves that fact for the current adapter; it does not grant arbitrary repository access.
+
+### 3.2 Backend Brain API actions
+
+| Route | Proposed action ID | Scope | Resource descriptor v1 | Current runtime |
+|---|---|---|---|---|
+| `POST /api/brain/entries` | `brain.entry.create` | Project | `{schema:"mb.resource.v1",type:"brain_entry_collection",operation:"create"}` | Static Service Principal only |
+| `GET /api/brain/search` | `brain.entry.search` | Project | `{schema:"mb.resource.v1",type:"brain_entry_query",queryDigest,filtersDigest}` | Static Service Principal only |
+| `GET /api/brain/stats` | `brain.entry.stats` | Project | `{schema:"mb.resource.v1",type:"brain_entry_aggregate",operation:"stats"}` | Static Service Principal only |
+| `GET /api/brain/recent` | `brain.entry.recent` | Project | `{schema:"mb.resource.v1",type:"brain_entry_collection",operation:"recent",filtersDigest}` | Static Service Principal only |
+| `DELETE /api/brain/entries/:id` | `brain.entry.delete` | Project | `{schema:"mb.resource.v1",type:"brain_entry",id` | Static Service Principal only |
+| `GET /api/projects` | `project.list` | Tenant | `{schema:"mb.resource.v1",type:"project_collection",operation:"list"}` | Static Service Principal only |
+| `POST /api/projects` | `project.create` | Tenant | `{schema:"mb.resource.v1",type:"project_collection",operation:"create",requestDigest}` | Static Service Principal only; tenant-admin decision interface missing |
+| `GET /api/audit` | `audit.read` | Project or tenant, policy-dependent | `{schema:"mb.resource.v1",type:"audit_collection",filtersDigest}` | Static Service Principal only; scope must be made explicit |
+| `POST /api/audit/log` | `audit.ingest` | Workload | `{schema:"mb.resource.v1",type:"external_audit_event",eventDigest}` | Workload-only external ingestion; body is untrusted provenance metadata |
+
+`queryDigest`, `filtersDigest`, `requestDigest`, and `eventDigest` are SHA-256 hex digests of their respective canonical descriptors/payloads. Their exact input schemas must be frozen in shared test vectors before implementation. They are not caller-provided authorization evidence: the receiving service recomputes them.
+
+### 3.3 Legacy memory routes
+
+| Route | Action ID | Scope | Disposition |
+|---|---|---|---|
+| `POST /api/memory/store` | `memory.store` | Workload-only | Remain service-only |
+| `POST /api/memory/search` | `memory.search` | Workload-only | Remain service-only |
+| `GET /api/memory/recent` | `memory.recent` | Workload-only | Remain service-only |
+| `GET /api/memory/stats` | `memory.stats` | Workload-only | Remain service-only |
+
+No Actor fallback, implicit migration, or dual interpretation is permitted. Actor exposure requires a separate schema/tenant ownership audit and migration contract.
+
+### 3.4 Other platform domains — reserved, not enabled
+
+The following identifiers are reserved as naming proposals only. They do not assert that the services or authorization interfaces exist:
+
+- `ledger.entry.read`, `ledger.entry.create`, `ledger.entry.reverse`
+- `scheduler.task.read`, `scheduler.task.create`, `scheduler.task.cancel`
+- `executor.task.submit`, `executor.task.cancel`
+- `artifact.read`, `artifact.create`, `artifact.verify`, `artifact.delete`
+
+Each domain must add exact resource schemas, scope, policy mapping, and negative tests before adopting any identifier.
+
+## 4. Resource descriptor schemas
+
+All descriptors are JSON objects with:
+- `schema`: exact string `mb.resource.v1`
+- `type`: exact registry type
+- no duplicate keys, accessors, prototype-bearing objects, cycles, undefined values, non-finite numbers, or unknown properties
+- bounded nesting, property count, array length, and encoded byte size
+- normalized stable identifiers as defined by the owning domain
+
+### 4.1 Worker project read
+
+`project_inspect`:
+
+```json
+{
+  "schema": "mb.resource.v1",
+  "type": "repository",
+  "repository": "mohammadrezayaghoobi123-dev/Chat-gpt",
+  "operation": "inspect",
+  "branch": null
+}
+```
+
+`read_project_file`:
+
+```json
+{
+  "schema": "mb.resource.v1",
+  "type": "repository_file",
+  "repository": "mohammadrezayaghoobi123-dev/Chat-gpt",
+  "operation": "read_file",
+  "path": "relative/path",
+  "ref": null
+}
+```
+
+The Worker currently uses these semantic fields. Exact normalization of branch/ref/path and whether absent values are represented as null must be frozen by executable test vectors.
+
+### 4.2 Worker create PR
+
+```json
+{
+  "schema": "mb.resource.v1",
+  "type": "repository_change",
+  "repository": "mohammadrezayaghoobi123-dev/Chat-gpt",
+  "baseBranch": "feature/cloud-engineering-connector",
+  "title": "bounded title",
+  "files": [
+    {
+      "path": "relative/path",
+      "contentDigest": "sha256-hex"
+    }
+  ]
+}
+```
+
+The current Worker passes `repository`, `baseBranch`, `title`, and `fileResources` to the authorization call. The exact `fileResources` shape and digest semantics must be confirmed from the source implementation before a shared vector is declared normative. This example is a target schema, not a claim that the current Worker already emits this exact shape.
+
+### 4.3 Backend resource identity
+
+For a BrainEntry delete, the descriptor must bind the canonical tenant, project, and stable entry ID. The Backend must resolve and validate identifier syntax before authorization but must not query whether the entry exists until authorization succeeds. The policy decision must bind the same tuple used by the subsequent SQL predicate.
+
+For query/aggregate routes, the descriptor must bind normalized filters, search mode, and bounded query inputs. The exact descriptor schema is pending inspection of the tool validation schemas and must not be guessed from route names.
+
+## 5. Scope-level contract
+
+Three authorization scope classes are defined:
+
+### Project scope
+
+Requires a real canonical `projectId`. The existing Directory `authorizeProjectAction` method can support this class after exact action/resource compatibility is proven.
+
+### Tenant scope
+
+Does not have a project ID. It requires a separate authoritative method such as `authorizeTenantAction` with explicit tenant membership, tenant-admin policy, action, and resource digest. The name is illustrative only; no such method is claimed to exist.
+
+The current Directory method `authorizeProjectAction` MUST NOT be called with a fabricated project ID for `project.list` or `project.create`.
+
+### Workload scope
+
+Requires authenticated Service Principal identity and workload policy. It does not accept an Actor claim from request metadata. Audit ingestion remains workload-only unless a future version introduces a separate verified Actor event envelope.
+
+## 6. Canonicalization and digest profile
+
+The current Worker `tenant-context.js` implements a bounded custom canonical JSON algorithm. Backend PR #3's candidate RFC 8785 requirement is not yet proven byte-compatible.
+
+For v1 interoperability, the registry names the existing Worker behavior `mb-canonical-json-v1` as the candidate compatibility baseline, subject to differential test vectors:
+- lexicographically sorted object keys using JavaScript string ordering;
+- JSON string escaping and number serialization via ECMAScript `JSON.stringify`;
+- negative zero normalized to zero;
+- finite numbers only;
+- plain objects or null-prototype objects only;
+- enumerable own data properties only; no accessors/symbol keys;
+- bounded arrays, keys, nodes, depth, and encoded bytes;
+- SHA-256 over UTF-8 canonical bytes, lowercase hexadecimal output.
+
+Do not relabel this as RFC 8785 unless a complete differential suite proves equivalence for the accepted input domain. The Worker implementation's current hard limits must be extracted into shared test vectors rather than silently changed.
+
+Every repository must pass the same golden vectors, including:
+- nested objects with reordered keys;
+- Unicode and supplementary-plane keys;
+- escaped strings and control characters;
+- integers, decimals, exponent notation, and negative zero;
+- empty objects/arrays and null;
+- duplicate-key rejection at the JSON parser boundary;
+- accessors, symbols, sparse arrays, prototypes, cycles, non-finite numbers, over-depth and over-size inputs.
+
+## 7. Required Directory interface extensions
+
+The current Tenant Directory source exposes project-scoped authorization. This registry identifies two separate interface needs:
+
+1. **Tenant-level authorization** for `project.list` and `project.create`, including a tenant-admin policy decision and no fabricated project ID.
+2. **Backend-verifiable decision freshness** if the chosen integration architecture requires Backend-side revocation checks. This must be an authenticated internal interface or a cryptographically verifiable receipt with a documented trust root, not a caller-supplied object.
+
+These are gaps, not implemented APIs. Do not implement a guessed method name or endpoint.
+
+## 8. Route enforcement matrix
+
+| Route class | Required proof | Must deny when |
+|---|---|---|
+| Public health | None; response data-free | Any tenant, identity, or operational secret leaks |
+| Project-scoped Actor read/write | Service bearer + verified Actor delegation + fresh project policy decision | Any proof missing/mismatched/stale |
+| Tenant-scoped project list/create | Service bearer + verified Actor delegation + tenant-level policy decision | Tenant-level interface unavailable or not allow |
+| Legacy memory | Service bearer + provisioned workload only | Any Actor fallback or caller identity substitution |
+| Audit ingestion | Authenticated workload + schema/provenance controls | Workload invalid or event schema invalid |
+| Audit read | Service bearer + verified Actor delegation + explicit project/tenant audit policy | Scope unspecified or decision unavailable |
+
+Every deny-path test must instrument DB and assert zero protected SQL and zero existence probes.
+
+## 9. Compatibility and rollout
+
+- Registry adoption is additive and design-only.
+- Existing Worker action IDs are not renamed.
+- Backend action IDs are proposals until route resource schemas and shared tests are committed.
+- No live Actor access is enabled by this registry.
+- Rollout requires all consumers to recognize the exact registry version before any Actor route is enabled.
+- Unknown registry version/action fails closed.
+- Rollback disables Actor-scoped route admission; it does not weaken workload authentication or revert to caller-provided identity.
+- Legacy memory stays service-only until a separately reviewed migration.
+
+## 10. Acceptance gates
+
+1. Exact route/action mapping reviewed against source code and input validators.
+2. Exact Worker resource descriptors captured from runtime call sites.
+3. Tenant-scope interface design approved separately from project-scope authorization.
+4. One shared canonicalization implementation or byte-identical implementations proven by golden vectors.
+5. Gateway, Hub, Backend and Directory conformance tests pass at exact commit SHAs.
+6. Negative tests prove no protected SQL/API call occurs before successful authorization.
+7. Cross-tenant, cross-project, stale-membership, stale-policy, replay, wrong-action, wrong-resource, and wrong-workload tests pass.
+8. No live configuration or deployment until explicitly authorized and evidence-backed.
+
+## 11. Disposition
+
+**PROPOSED / DESIGN ONLY.** This registry is not runtime enforcement and does not authorize any Actor route. Existing service-only behavior remains unchanged. No secrets, keys, database migrations, Access applications, live bindings, deployments, merges, or Production changes are included.
