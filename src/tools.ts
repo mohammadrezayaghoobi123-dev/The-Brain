@@ -1,6 +1,4 @@
 import { createHash, randomUUID } from "node:crypto";
-import fs from "node:fs";
-import path from "node:path";
 import { z } from "zod";
 import type { DB } from "./db.js";
 import type { RequestContext } from "./context.js";
@@ -126,19 +124,7 @@ function entryFromRow(row: Record<string, unknown>): BrainEntry {
   };
 }
 
-function storageSize(db: DB): string {
-  const databasePath = db.name;
-  if (!databasePath || databasePath === ":memory:") return "0 B";
-
-  let bytes = 0;
-  for (const candidate of [databasePath, `${databasePath}-wal`]) {
-    try {
-      bytes += fs.statSync(candidate).size;
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-    }
-  }
-
+function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   const units = ["KB", "MB", "GB", "TB"];
   let size = bytes / 1024;
@@ -148,6 +134,31 @@ function storageSize(db: DB): string {
     unit += 1;
   }
   return `${size.toFixed(1)} ${units[unit]}`;
+}
+
+/**
+ * Return the logical payload size for the active rows in the authenticated
+ * organization/project scope. Never report the physical SQLite file size:
+ * it is shared by all tenants and would disclose other tenants' activity.
+ * This estimate excludes indexes, page overhead, WAL and deleted rows.
+ */
+function scopedPayloadSize(db: DB, ctx: RequestContext): string {
+  const result = db.prepare(`
+    SELECT COALESCE(SUM(
+      length(CAST(id AS BLOB)) +
+      length(CAST(type AS BLOB)) +
+      length(CAST(content AS BLOB)) +
+      length(CAST(COALESCE(summary, '') AS BLOB)) +
+      length(CAST(COALESCE(tags, '') AS BLOB)) +
+      length(CAST(COALESCE(sourceJson, '') AS BLOB)) +
+      length(CAST(COALESCE(metadataJson, '') AS BLOB)) +
+      length(CAST(createdAt AS BLOB))
+    ), 0) AS bytes
+    FROM memories
+    WHERE orgId = ? AND projectId = ? AND deletedAt IS NULL
+  `).get(ctx.orgId, ctx.projectId) as { bytes: number };
+
+  return formatBytes(Number(result.bytes));
 }
 
 function likePattern(value: string): string {
@@ -398,7 +409,7 @@ export function createTools(db: DB) {
       entriesByType,
       entriesBySource,
       lastUpdated,
-      storageSize: storageSize(db),
+      storageSize: scopedPayloadSize(db, ctx),
     };
   };
 
