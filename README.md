@@ -7,7 +7,7 @@ MCP Brain Server - Company Memory + Tools for Claude Desktop & Claude Code.
 - **Memory Store/Search**: Store decisions, notes, code snippets, architecture decisions
 - **Audit Log**: Track all actions for compliance
 - **Projects**: Organize memories by project
-- **Multi-tenant ready**: orgId/userId/projectId scoping
+- **Scoped service identity**: HTTP requests use one deployment-configured org/user/project principal; full multi-tenant user identity resolution is not implemented
 
 ## Quick Start
 
@@ -40,15 +40,18 @@ npm run start:stdio
 | POST | /api/audit/log | Log audit event |
 | GET | /api/audit | List audit events |
 
-## Context Headers (v1)
+## HTTP Authentication (service-to-service)
 
-For multi-tenant use, pass these headers:
-- `x-org-id`: Organization ID
-- `x-user-id`: User ID
-- `x-user-role`: Role (admin/user/viewer)
-- `x-project-id`: Project ID
+Every `/api/*` route requires `Authorization: Bearer <API_TOKEN>`. The token must contain at least 32 characters and must match the deployment secret `API_TOKEN`. Missing or invalid server-side identity configuration causes API requests to fail closed with HTTP 503; missing or invalid bearer credentials return HTTP 401. `/health` remains public and exposes no tenant identity.
 
-Default values are used if headers are missing.
+The HTTP service principal is configured only by the deployment environment:
+- `BRAIN_API_ORG_ID`: fixed organization scope
+- `BRAIN_API_USER_ID`: fixed service-user identity
+- `BRAIN_API_PROJECT_ID`: fixed project scope
+
+HTTP `x-org-id`, `x-user-id`, `x-user-role`, and `x-project-id` headers are ignored. The HTTP role is always `service`; it cannot be elevated by a caller. Do not describe this as full multi-tenant authentication: a trusted JWT/identity issuer and server-side membership authorization are still required for per-user or cross-tenant access. CORS is not enabled by the HTTP service; expose it through a same-origin gateway or a separately reviewed origin allowlist.
+
+The MCP STDIO process remains a separate local single-user mode and does not use HTTP bearer authentication. Do not expose STDIO defaults as a remote multi-tenant security boundary.
 
 ## Claude Desktop Setup
 
@@ -133,6 +136,10 @@ Then execute the tool calls against the HTTP API.
 |----------|---------|-------------|
 | BRAIN_PORT | 7071 | HTTP server port |
 | SQLITE_PATH | ./data/brain.sqlite | SQLite database path |
+| API_TOKEN | — | Required HTTP Bearer token; minimum 32 characters |
+| BRAIN_API_ORG_ID | — | Required server-owned organization scope |
+| BRAIN_API_USER_ID | — | Required server-owned service-user identity |
+| BRAIN_API_PROJECT_ID | — | Required server-owned project scope |
 
 ## Memory Types
 
