@@ -311,3 +311,10 @@ A source-level pass over `The-Brain/src/tools.ts` at PR #2 head `21f3797dcd5f780
 - BrainEntry create/search/recent/stats/delete and legacy memory methods use the fixed service context's `orgId` and `projectId`. They are currently service-scoped and project-bound; Actor-specific dynamic scope is not implemented.
 
 These current runtime semantics are distinct from the future proposed Actor action scopes in §3.2. The registry must not be read as enabling these future Actor capabilities.
+
+
+## 17. Tenant-level Directory extension contract
+
+The detailed design contract is in `docs/security/2026-12-19-tenant-level-authorization-extension-v1.md`. It specifies a separate `authorizeTenantAction` method, a separate tenant policy table and epoch table, assertion-bound policy provisioning, a schema-v3 additive migration, and adversarial Directory/Backend tests.
+
+This is a proposed interface and schema only. Existing project-level authorization remains unchanged. No runtime method, Durable Object migration, or Backend Actor route is implemented by this document.
