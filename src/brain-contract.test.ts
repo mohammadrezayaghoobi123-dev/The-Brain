@@ -94,6 +94,20 @@ test("semantic and hybrid search fail explicitly until an engine exists", () => 
   });
 });
 
+test("caller-submitted audit events are explicitly marked external and cannot impersonate system events", () => {
+  withTools((tools) => {
+    const result = tools.audit_log(ctx, {
+      action: "memory.deleted",
+      meta: { memoryId: "forged-system-event" },
+    });
+    const event = (tools.audit_list(ctx, { limit: 10 }) as Array<{ id: string; action: string; metaJson: string }>)
+      .find((row) => row.id === result.id);
+    assert.ok(event);
+    assert.equal(event.action, "external.memory.deleted");
+    assert.equal(JSON.parse(event.metaJson).memoryId, "forged-system-event");
+  });
+});
+
 test("delete is soft, audited atomically, and idempotent for an already deleted entry", () => {
   withTools((tools) => {
     const saved = tools.brain_entry_create(ctx, entry).entry;
