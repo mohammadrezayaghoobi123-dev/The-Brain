@@ -236,6 +236,44 @@ Every deny-path test must instrument DB and assert zero protected SQL and zero e
 7. Cross-tenant, cross-project, stale-membership, stale-policy, replay, wrong-action, wrong-resource, and wrong-workload tests pass.
 8. No live configuration or deployment until explicitly authorized and evidence-backed.
 
-## 11. Disposition
+
+
+## 12. Source-level correction and exact Worker resource shape
+
+A second pass over the Worker call sites narrows the classification of `project.create_pr`:
+
+- The operation explicitly requires `principal.id === "service:shared-mcp-bearer"` and `principal.type === "service"`.
+- It then calls the existing project-scoped Directory authorization with action `project.create_pr`.
+- It is therefore **workload-only at the caller identity boundary**, while still **project-scoped at the Directory policy boundary**. It is not a human Actor write action.
+- It must not be represented as an Actor-delegated write in the current Worker integration.
+
+The current Worker resource passed for PR creation is exactly shaped as:
+
+```json
+{
+  "repository": "mohammadrezayaghoobi123-dev/Chat-gpt",
+  "baseBranch": "feature/cloud-engineering-connector",
+  "title": "normalized title",
+  "files": [
+    {
+      "path": "relative/path",
+      "contentSha256": "lowercase sha256 hex",
+      "size": 123
+    }
+  ]
+}
+```
+
+The `size` is UTF-8 byte length of the file content; `contentSha256` is SHA-256 over the UTF-8 file content. The Worker validates paths, duplicate paths, per-file size, total size, blocked paths, base branch, title, and summary before Directory authorization and before GitHub write side effects.
+
+For `project.read`, the current Worker uses one action identifier for both operations but distinct resource descriptors:
+- inspect: `{repository, operation:"inspect", branch: branch || null}`
+- read file: `{repository, operation:"read_file", path, ref: ref || null}`
+
+The resource descriptor is computed before the first GitHub API read. The current Worker action mapping is therefore narrower and more precise than a generic "project read/write" permission.
+
+The Backend route resource schemas in §3.2 remain proposals pending full review of every Zod input schema and route-specific normalized descriptor. In particular, `brain.entry.search` must bind the normalized `q`, `mode`, optional `type`, normalized `tags`, and `limit`; `brain.entry.create` must bind the parsed BrainEntry payload while treating `source.user_id` as untrusted provenance metadata, never Actor identity. The digest must be recomputed by the Backend.
+
+## 13. Disposition
 
 **PROPOSED / DESIGN ONLY.** This registry is not runtime enforcement and does not authorize any Actor route. Existing service-only behavior remains unchanged. No secrets, keys, database migrations, Access applications, live bindings, deployments, merges, or Production changes are included.
