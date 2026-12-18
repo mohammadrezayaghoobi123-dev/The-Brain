@@ -277,3 +277,20 @@ The Backend route resource schemas in §3.2 remain proposals pending full review
 ## 13. Disposition
 
 **PROPOSED / DESIGN ONLY.** This registry is not runtime enforcement and does not authorize any Actor route. Existing service-only behavior remains unchanged. No secrets, keys, database migrations, Access applications, live bindings, deployments, merges, or Production changes are included.
+
+
+## 14. Backend release dependency chain and default-branch exposure
+
+The current repository default branch `main` still contains the legacy `src/context.ts` resolver that trusts `x-org-id`, `x-user-id`, `x-user-role`, and `x-project-id`, including a default administrator identity. This was confirmed by fetching `main/src/context.ts` (blob `1e9d693ef2910a4ab34f1547de3a7f97382a1505`). This is a **confirmed default-branch exposure**, not a defect in the current PR #3 head.
+
+The repair is already staged in the following dependency chain:
+
+1. **PR #1** `fix/backend-http-auth-boundary-20261218` → `main`: replaces caller-controlled HTTP identity with a fixed, deployment-owned Service Principal and fail-closed Bearer authentication.
+2. **PR #2** `feature/backend-hub-contract-v1-20261218` → PR #1 branch: builds the Hub v1.2 contract on the repaired HTTP boundary.
+3. **PR #3** `design/backend-actor-delegation-contract-20261219` → PR #2 branch: adds Actor delegation protocol, compatibility audits, and this Action Registry.
+4. **PR #4** tenant-scoped storage-size repair and **PR #5** audit provenance repair are also stacked on PR #2/PR #4 respectively; their order must be preserved.
+
+PR #1 is OPEN / DRAFT / UNMERGED. Its head commit is `e5c230f10ef58f569472ec757a8f5d964c487876`; its base is the current main commit `a7717602ed448d9e121f271434df0a1c1fa087bb`. Until the chain is merged in dependency order, the default branch continues to expose the legacy header-derived identity resolver. Do not claim the fix is active in main.
+
+PR #2 head `21f3797dcd5f780c85cbcdd96fac5d67ac5f5828` CI run `50372938710` completed successfully. PR #3 head `20e1d55257d2384db784cb5ec416fe3726692fb2` CI run `50405986569` completed successfully; Node 22 and Node 24 jobs both passed build, tests, and dependency audit. These results validate the tested branch snapshots, not deployment or main-branch remediation.
+
