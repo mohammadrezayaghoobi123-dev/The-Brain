@@ -95,12 +95,12 @@ No runtime Actor request may call this provisioning method without a valid, oper
 
 ## 4. Persistence model
 
-Do not alter the existing project tables or overload their keys.
+Do not alter the existing project tables or overload their keys. The existing v2 table `tenant_policy_scope_epochs` is project-scoped because its primary key includes `project_id`; the tenant-level epoch table MUST use the distinct name `tenant_action_policy_epochs` to avoid a schema-name collision.
 
 Add independent tables in a new additive schema migration:
 
 ```sql
-CREATE TABLE tenant_policy_rules (
+CREATE TABLE tenant_action_policy_rules (
   tenant_id TEXT NOT NULL,
   principal_id TEXT NOT NULL,
   action TEXT NOT NULL,
@@ -115,7 +115,7 @@ CREATE TABLE tenant_policy_rules (
   PRIMARY KEY(tenant_id, principal_id, action, resource_digest)
 );
 
-CREATE TABLE tenant_policy_scope_epochs (
+CREATE TABLE tenant_action_policy_epochs (
   tenant_id TEXT NOT NULL,
   principal_id TEXT NOT NULL,
   action TEXT NOT NULL,
@@ -212,3 +212,7 @@ Existing Service Principal behavior remains unchanged until a separate migration
 - Revocation SLO and cache policy must be defined before any positive authorization cache is permitted.
 
 **Disposition:** PROPOSED CONTRACT ONLY. No runtime implementation, schema migration, key, secret, live Directory binding, merge, or deployment was performed.
+
+## 10. Implementation alignment note
+
+The Worker implementation branch for this contract uses distinct physical tables `tenant_action_policy_rules` and `tenant_action_policy_epochs`. The existing v2 `tenant_policy_scope_epochs` remains project-scoped and is not repurposed. This naming distinction is mandatory for safe additive migration.
