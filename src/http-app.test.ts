@@ -203,7 +203,7 @@ test("internal SQLite error codes are not exposed in HTTP 5xx responses", async 
 
 
 test("idempotency replay after soft-delete is never reported as a successful save", async () => {
-  await withServer(async (baseUrl) => {
+  await withServer(async (baseUrl, db) => {
     const headers = {
       Authorization: `Bearer ${principal.apiToken}`,
       "Content-Type": "application/json",
