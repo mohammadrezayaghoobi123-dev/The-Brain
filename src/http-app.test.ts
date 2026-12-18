@@ -23,7 +23,7 @@ const payload = {
 };
 
 async function withServer(
-  run: (baseUrl: string) => Promise<void>,
+  run: (baseUrl: string, db: ReturnType<typeof openDb>) => Promise<void>,
   configuredPrincipal: ServicePrincipalConfig = principal,
 ): Promise<void> {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "the-brain-http-test-"));
@@ -36,7 +36,7 @@ async function withServer(
   await once(server, "listening");
   const address = server.address() as AddressInfo;
   try {
-    await run(`http://127.0.0.1:${address.port}`);
+    await run(`http://127.0.0.1:${address.port}`, db);
   } finally {
     await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
     db.close();
@@ -128,6 +128,7 @@ test("search, recent, stats and soft delete follow the Hub wire contract", async
 
     const unsupported = await fetch(baseUrl + "/api/brain/search?q=complete&mode=hybrid", { headers });
     assert.equal(unsupported.status, 501);
+    assert.equal((await unsupported.json() as { code: string }).code, "UNSUPPORTED_SEARCH_MODE");
 
     const deleted = await fetch(baseUrl + `/api/brain/entries/${saved.id}`, { method: "DELETE", headers });
     assert.equal(deleted.status, 200);
@@ -152,4 +153,50 @@ test("database principal mismatch fails closed without blocking public health", 
     assert.equal(protectedResponse.status, 503);
     assert.equal((await protectedResponse.json() as { code: string }).code, "SERVICE_PRINCIPAL_NOT_PROVISIONED");
   }, invalid);
+});
+
+
+test("repeated search and recent query parameters are rejected instead of dropping filters", async () => {
+  await withServer(async (baseUrl) => {
+    const headers = { Authorization: `Bearer ${principal.apiToken}` };
+    const urls = [
+      "/api/brain/search?q=contract&type=decision&type=fix",
+      "/api/brain/search?q=contract&tags=one&tags=two",
+      "/api/brain/search?q=contract&mode=keyword&mode=hybrid",
+      "/api/brain/recent?type=decision&type=fix",
+    ];
+    for (const url of urls) {
+      const response = await fetch(baseUrl + url, { headers });
+      assert.equal(response.status, 400, url);
+      const body = await response.json() as { code: string };
+      assert.equal(body.code, "VALIDATION_ERROR", url);
+    }
+  });
+});
+
+test("internal SQLite error codes are not exposed in HTTP 5xx responses", async () => {
+  await withServer(async (baseUrl, db) => {
+    db.exec(`
+      CREATE TRIGGER fail_brain_insert
+      BEFORE INSERT ON memories
+      BEGIN
+        SELECT RAISE(ABORT, 'simulated database constraint detail');
+      END;
+    `);
+    const response = await fetch(baseUrl + "/api/brain/entries", {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${principal.apiToken}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(payload),
+    });
+    assert.equal(response.status, 500);
+    const body = await response.json() as { code: string; message: string; error: string };
+    assert.equal(body.code, "INTERNAL_ERROR");
+    assert.equal(body.message, "Internal server error");
+    assert.equal(body.error, "Internal server error");
+    assert.equal(JSON.stringify(body).includes("SQLITE_"), false);
+    assert.equal(JSON.stringify(body).includes("simulated database constraint detail"), false);
+  });
 });

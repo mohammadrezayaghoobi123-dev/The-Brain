@@ -24,14 +24,17 @@ function sendError(res: Response, error: unknown): void {
       : candidate?.name === "ZodError" || candidate?.name === "SyntaxError"
         ? 400
         : 500;
+  const candidateCode = typeof candidate?.code === "string" ? candidate.code : undefined;
   const code =
-    typeof candidate?.code === "string"
-      ? candidate.code
-      : candidate?.name === "ZodError"
+    status >= 500
+      ? status === 501 && candidateCode === "UNSUPPORTED_SEARCH_MODE"
+        ? candidateCode
+        : "INTERNAL_ERROR"
+      : candidateCode ?? (candidate?.name === "ZodError"
         ? "VALIDATION_ERROR"
         : candidate?.name === "SyntaxError"
           ? "INVALID_JSON"
-          : "INTERNAL_ERROR";
+          : "INTERNAL_ERROR");
   const message =
     status >= 500 && status !== 501
       ? status === 503 && typeof candidate?.message === "string"
@@ -48,7 +51,13 @@ function requestContext(res: Response): RequestContext {
 }
 
 function queryString(value: unknown): string | undefined {
-  return typeof value === "string" ? value : undefined;
+  if (value === undefined) return undefined;
+  if (typeof value !== "string") {
+    const error = new Error("Query parameters must be provided once");
+    Object.assign(error, { status: 400, code: "VALIDATION_ERROR" });
+    throw error;
+  }
+  return value;
 }
 
 function queryNumber(value: unknown, fallback: number): number {
