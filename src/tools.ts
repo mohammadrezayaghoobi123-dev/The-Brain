@@ -497,13 +497,21 @@ export function createTools(db: DB) {
 
   const audit_log = (ctx: RequestContext, input: unknown) => {
     const schema = z.object({
-      action: z.string().min(1),
-      meta: z.record(z.string(), z.any()).optional().default({})
-    });
+      action: z.string().trim().min(1).max(80),
+      meta: z.record(z.string(), z.unknown()).optional().default({})
+    }).strict();
     const { action, meta } = schema.parse(input);
+    const metaJson = JSON.stringify(meta);
+    if (Buffer.byteLength(metaJson, "utf8") > 16 * 1024) {
+      throw new RouteError(413, "AUDIT_METADATA_TOO_LARGE", "Audit metadata must not exceed 16 KiB");
+    }
+
+    // This endpoint accepts caller-supplied events. Keep them visibly distinct
+    // from system-generated security and lifecycle events written internally.
+    const externalAction = `external.${action}`;
     const id = randomUUID();
     db.prepare(`INSERT INTO audit (id, orgId, projectId, userId, action, metaJson) VALUES (?, ?, ?, ?, ?, ?)`)
-      .run(id, ctx.orgId, ctx.projectId, ctx.userId, action, JSON.stringify(meta));
+      .run(id, ctx.orgId, ctx.projectId, ctx.userId, externalAction, metaJson);
     return { id };
   };
 
