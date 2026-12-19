@@ -29,7 +29,7 @@ test("rejects expired, wrong issuer, wrong audience, and unsupported algorithms"
   assert.throws(() => verifyAccessToken(token({ exp: now }), config, now), { status: 401 });
   assert.throws(() => verifyAccessToken(token({ iss: "https://attacker.example" }), config, now), { status: 401 });
   assert.throws(() => verifyAccessToken(token({ aud: "other-api" }), config, now), { status: 401 });
-  assert.throws(() => verifyAccessToken(token(), config, now, { alg: "none", typ: "JWT" }), { status: 401 });
+  assert.throws(() => verifyAccessToken(token({}, { alg: "none", typ: "JWT" }), config, now), { status: 401 });
 });
 
 test("rejects malformed signatures and weak or incomplete server configuration", () => {
