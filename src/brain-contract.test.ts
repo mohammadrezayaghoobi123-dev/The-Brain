@@ -56,6 +56,28 @@ test("idempotency replays the original response and persists only one memory", (
   });
 });
 
+test("idempotency never reports a soft-deleted result as a successful replay", () => {
+  withTools((tools) => {
+    const first = tools.brain_entry_create(ctx, entry, "delete-replay-key").entry;
+    assert.deepEqual(tools.brain_entry_delete(ctx, first.id), { ok: true });
+
+    assert.throws(
+      () => tools.brain_entry_create(ctx, entry, "delete-replay-key"),
+      (error: unknown) => Boolean(
+        error &&
+        typeof error === "object" &&
+        (error as { status?: number; code?: string }).status === 410 &&
+        (error as { code?: string }).code === "IDEMPOTENCY_RESULT_INACTIVE",
+      ),
+    );
+    assert.equal(tools.brain_entry_recent(ctx, { limit: 10 }).length, 0);
+
+    const fresh = tools.brain_entry_create(ctx, entry, "delete-replay-key-new").entry;
+    assert.notEqual(fresh.id, first.id);
+    assert.equal(tools.brain_entry_recent(ctx, { limit: 10 }).length, 1);
+  });
+});
+
 test("idempotency rejects same key with a different payload", () => {
   withTools((tools) => {
     tools.brain_entry_create(ctx, entry, "retry-key-2");
