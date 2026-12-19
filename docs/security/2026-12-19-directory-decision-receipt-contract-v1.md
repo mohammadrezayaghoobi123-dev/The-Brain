@@ -116,9 +116,11 @@ The cross-repository suite MUST prove:
 ## 9. Current evidence and disposition
 
 - Worker PR #750 implements tenant-level policy evaluation, provisioning and atomic policy invalidation, but its returned decision is still an internal object; it is not a signed Backend-verifiable receipt.
-- Worker PR #750 exact implementation head `d86c2880b9a5138da4fdd93ccf29e3c1198cad11` passed Connector CI run `50409502214`: 200/200 tests, npm audit 0 vulnerabilities, syntax and Wrangler checks.
-- Worker PR #750 full-history scan run `50409502178` failed on 17 historical `generic-api-key` matches after scanning 10,351 commits. PR-diff scan found no new leaks. This is not a clean full-history result.
-- Backend PR #3 remains documentation-only and does not implement a verifier, challenge store, or Actor route.
+- Worker PR #750 latest refactored head `f37fc87157a74165b4263207e29e64460357b3fb` passed Connector CI run `50414802807`: 200/200 tests across 27 files, npm audit 0 vulnerabilities, Wrangler validation/dry-run checks. Staging post-deploy smoke was skipped.
+- SonarQube re-analysis after the test-fixture refactor reported Quality Gate PASSED; the prior 10.4% duplication failure was cleared.
+- Worker PR #750 latest full-history scan run `50414802810` failed on 17 historical `generic-api-key` matches after scanning 10,723 commits. Merge-resolution coverage was 242/242 eligible (0 unsupported, 0 unscanned). The exact 17 commit/path/rule identities match the immediately prior PR #750 run `50409502178`; this is not a clean full-history result.
+- Backend PR #3 remains documentation/registry-only. Follow-on Draft PR #7 adds a pure ES256 verifier module and adversarial tests, but no challenge store, replay consumption, HTTP route or Actor runtime.
+- PR #7 prior head `c7298b16b4df6f8125029574209786f07d0dc6fd` passed Node 22/24 CI run `50414917692`: 45/45 tests and npm audit 0 vulnerabilities on both runtimes. Current head `58c1b4ddd1f34aa01dc0ae5602a1da2c7900a713` adds duplicate-JSON-member tests and has exact-head CI run `50415194248` in progress.
 - No live signer, secret, Access application, key binding, deployment or Production change exists.
 
 **Disposition: CANDIDATE / DESIGN ONLY. Actor routes remain disabled.**
