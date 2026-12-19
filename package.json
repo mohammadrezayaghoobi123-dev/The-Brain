@@ -10,9 +10,9 @@
     "build": "tsc",
     "start": "node dist/http.js",
     "start:stdio": "node dist/mcp-stdio.js",
-    "test": "npm run build && node --test dist/context.test.js"
+    "test": "npm run build && node --test dist/context.test.js dist/http-errors.test.js"
   },
-  "keywords": ["mcp", "brain", "memory", "claude"],
+  "keywords": ["mcp", "brain", "memory", "projects", "audit"],
   "author": "activi-dev",
   "license": "MIT",
   "dependencies": {
