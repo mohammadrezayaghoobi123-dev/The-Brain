@@ -196,3 +196,29 @@ The inspected The-Brain PR #2 candidate instead uses local SQLite, `BRAIN_PORT=7
 6. Run the cross-repository integration test with the actual selected Backend process, including startup, health, read, write, idempotent retry, timeout, and process restart. Keep it isolated from production data.
 
 **Disposition:** Hub ↔ The-Brain candidate integration = **BLOCKED / NOT PROVEN**. The port mismatch and stale integration-workflow target are source-verified. Actual deployed network topology and selected canonical Backend remain **UNKNOWN**. No runtime config, secret, listener, workflow, merge, or deployment was changed by this evidence update.
+
+
+### Additional route-level compatibility findings
+
+A direct comparison of the Hub's `src/brain/client.ts` and `CONTRACTS/api_contract.md` with The-Brain PR #2 candidate's `src/http-app.ts`, `src/context.ts`, and `src/tools.ts` shows partial endpoint compatibility but one confirmed functional mismatch:
+
+- **Bearer authentication:** both sides use `Authorization: Bearer ...`; Hub documents `BRAIN_API_KEY` matching Backend `API_TOKEN`. The-Brain additionally requires deployment-owned `BRAIN_API_ORG_ID`, `BRAIN_API_USER_ID`, and `BRAIN_API_PROJECT_ID`; missing or invalid Service Principal configuration fails closed.
+- **Health:** both expose public `GET /api/brain/health` with `{status:"ok", version:...}`.
+- **Create:** both use `POST /api/brain/entries`; The-Brain validates a strict BrainEntry input and returns the full entry with 200/201. Its optional `Idempotency-Key` is scoped to configured org/project/operation and request hash.
+- **Delete:** both expose `DELETE /api/brain/entries/:id`; Hub accepts an empty body or `{ok:true}`, and The-Brain returns a JSON acknowledgement.
+- **Search — confirmed blocker:** Hub's `BrainClient.search()` defaults `mode` to `hybrid`. The-Brain PR #2 currently implements only `keyword` and explicitly returns HTTP 501 `UNSUPPORTED_SEARCH_MODE` for `semantic` or `hybrid`. Therefore the Hub's default search call is not functionally compatible with this Backend candidate even if network and credentials are corrected. A caller can request `keyword` explicitly, but this is not the Hub's default behavior.
+- **Identity scope:** The-Brain uses one deployment-configured Service Principal for these HTTP routes. This can support a constrained service-to-service integration test, but it is not Actor delegation and does not provide per-user authorization. Hub-supplied `source.user_id` is entry provenance metadata, not authenticated Actor identity.
+
+### Updated integration disposition
+
+The current evidence supports **partial route/schema compatibility** for health, create, delete and the documented Bearer header, subject to a real process-level test. It does not support full Hub compatibility:
+
+1. default URL/port mismatch remains;
+2. default search mode is incompatible (Hub hybrid vs Backend keyword-only);
+3. the Hub integration workflow still tests a different repository and immutable Backend commit;
+4. the Backend Service Principal must be provisioned in the isolated test environment;
+5. no deployed network path has been established.
+
+The next implementation must add a dedicated Hub-to-The-Brain compatibility test that exercises the Hub's unmodified defaults and is expected to fail on search until the contract is deliberately reconciled. Do not silently change the Hub default to keyword or claim hybrid/semantic capability where the Backend does not implement it. Decide explicitly whether the Backend must implement hybrid/semantic search or whether the Hub contract and product behavior are being versioned to keyword-only. Until that decision is made, mark search as blocked rather than masking the 501.
+
+**Evidence disposition:** endpoint surface = partially aligned; default search behavior = incompatible; production/deployed connectivity = unknown. No runtime code, Hub branch, secrets, deployment, merge or production setting was changed by this documentation update.
