@@ -496,13 +496,21 @@ export function createTools(db: DB) {
 
   const audit_log = (ctx: RequestContext, input: unknown) => {
     const schema = z.object({
-      action: z.string().min(1),
-      meta: z.record(z.string(), z.any()).optional().default({})
-    });
+      action: z.string().trim().min(1).max(128),
+      meta: z.record(z.string(), z.unknown()).optional().default({})
+    }).strict();
     const { action, meta } = schema.parse(input);
     const id = randomUUID();
+
+    // Caller-reported activity is not a server-verified security event.
+    // Keep its claimed action inside metadata and reserve the audit action
+    // column for events emitted by trusted Backend code paths.
+    const reported = {
+      reportedAction: action,
+      reportedMeta: meta,
+    };
     db.prepare(`INSERT INTO audit (id, orgId, projectId, userId, action, metaJson) VALUES (?, ?, ?, ?, ?, ?)`)
-      .run(id, ctx.orgId, ctx.projectId, ctx.userId, action, JSON.stringify(meta));
+      .run(id, ctx.orgId, ctx.projectId, ctx.userId, "client.reported", JSON.stringify(reported));
     return { id };
   };
 

@@ -212,6 +212,40 @@ test("repeated search and recent query parameters are rejected instead of droppi
   });
 });
 
+test("caller-reported audit actions cannot impersonate trusted Backend events", async () => {
+  await withServer(async (baseUrl, db) => {
+    const denied = await fetch(baseUrl + "/api/audit/log", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "memory.deleted" }),
+    });
+    assert.equal(denied.status, 401);
+
+    const response = await fetch(baseUrl + "/api/audit/log", {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${principal.apiToken}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        action: "memory.deleted",
+        meta: { memoryId: "victim-memory", deletedBy: "forged-admin" },
+      }),
+    });
+    assert.equal(response.status, 200);
+    const body = await response.json() as { id: string };
+    const row = db.prepare(
+      "SELECT action, userId, metaJson FROM audit WHERE id = ?",
+    ).get(body.id) as { action: string; userId: string; metaJson: string };
+    assert.equal(row.action, "client.reported");
+    assert.equal(row.userId, principal.context.userId);
+    assert.deepEqual(JSON.parse(row.metaJson), {
+      reportedAction: "memory.deleted",
+      reportedMeta: { memoryId: "victim-memory", deletedBy: "forged-admin" },
+    });
+  });
+});
+
 test("internal SQLite error codes are not exposed in HTTP 5xx responses", async () => {
   await withServer(async (baseUrl, db) => {
     db.exec(`

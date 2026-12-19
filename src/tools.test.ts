@@ -3,7 +3,7 @@ import Database from "better-sqlite3";
 import { test } from "node:test";
 import { createTools } from "./tools.js";
 
-test("audit_log validates and stores arbitrary JSON object metadata", () => {
+test("audit_log stores caller activity as reported data, never as a trusted event", () => {
   const db = new Database(":memory:");
   db.exec(`
     CREATE TABLE audit (
@@ -24,20 +24,23 @@ test("audit_log validates and stores arbitrary JSON object metadata", () => {
       role: "service",
     };
     const result = toolset.audit_log(context, {
-      action: "integration.test",
-      meta: { nested: { ok: true }, count: 3, label: "zod-v4" },
+      action: "memory.deleted",
+      meta: { memoryId: "victim-memory", deletedBy: "forged-admin" },
     });
-    const row = db.prepare("SELECT action, metaJson FROM audit WHERE id = ?").get(result.id) as {
+    const row = db.prepare("SELECT action, metaJson, userId FROM audit WHERE id = ?").get(result.id) as {
       action: string;
       metaJson: string;
+      userId: string;
     };
-    assert.equal(row.action, "integration.test");
+    assert.equal(row.action, "client.reported");
+    assert.equal(row.userId, context.userId);
     assert.deepEqual(JSON.parse(row.metaJson), {
-      nested: { ok: true },
-      count: 3,
-      label: "zod-v4",
+      reportedAction: "memory.deleted",
+      reportedMeta: { memoryId: "victim-memory", deletedBy: "forged-admin" },
     });
-    assert.throws(() => toolset.audit_log(context, { action: "", meta: {} }));
+    assert.throws(() => toolset.audit_log(context, { action: "  ", meta: {} }));
+    assert.throws(() => toolset.audit_log(context, { action: "x".repeat(129), meta: {} }));
+    assert.throws(() => toolset.audit_log(context, { action: "integration.test", extra: true }));
   } finally {
     db.close();
   }
