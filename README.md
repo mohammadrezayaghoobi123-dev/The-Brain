@@ -4,157 +4,73 @@ MCP Brain Server - Company Memory + Tools for Claude Desktop & Claude Code.
 
 ## Features
 
-- **Memory Store/Search**: Store decisions, notes, code snippets, architecture decisions
-- **Audit Log**: Track all actions for compliance
-- **Projects**: Organize memories by project
-- **Multi-tenant ready**: orgId/userId/projectId scoping
+- Memory store/search, audit log, and project scoping
+- SQLite-backed local MCP STDIO mode
+- HTTP API protected by signed access tokens and database-derived tenant authority
 
 ## Quick Start
 
 ```bash
-# Install dependencies
-npm_config_python=/usr/local/bin/python3.12 npm install
-
-# Build
+npm install
 npm run build
-
-# Run HTTP server (for Dashboard/API)
-npm start
-# Server runs on http://127.0.0.1:7071
-
-# Run MCP STDIO server (for Claude Desktop)
-npm run start:stdio
+npm test
 ```
+
+## HTTP API security contract
+
+The HTTP API is **not usable until JWT configuration is supplied**. Configure:
+
+- `JWT_SECRET`: at least 32 bytes of high-entropy secret material
+- `JWT_ISSUER`: exact trusted issuer claim
+- `JWT_AUDIENCE`: exact API audience claim
+- `BRAIN_HOST`: loopback only (`127.0.0.1`, `::1`, or `localhost`) in this release
+- `ALLOW_ORIGINS`: comma-separated exact browser origins; empty disables cross-origin browser access
+
+The API accepts only signed HS256 bearer tokens. Required claims are `sub` (user ID), `project_id` (project ID), `iss`, `aud`, and `exp`. Optional `iat` and `nbf` are validated when present. Role and organization are loaded from SQLite; they are never accepted from token claims or caller-controlled headers. The selected project must belong to the authenticated user's organization.
+
+There is no token-issuance endpoint in this repository. Tokens must be issued by a separately operated, trusted identity provider using the configured shared secret and claims contract. Do not expose this service remotely or place it behind an untrusted proxy. Remote/TLS deployment is intentionally unsupported by this patch.
+
+`/health` is unauthenticated and returns only service health. All `/api/*` routes require a valid bearer token.
 
 ## API Endpoints
 
 | Method | Endpoint | Description |
-|--------|----------|-------------|
+|---|---|---|
 | GET | /health | Health check |
-| GET | /api/projects | List projects |
+| GET | /api/projects | List projects in authenticated project context |
 | POST | /api/projects | Create project |
 | POST | /api/memory/store | Store a memory |
 | POST | /api/memory/search | Search memories |
 | GET | /api/memory/recent | Get recent memories |
 | GET | /api/memory/stats | Get memory statistics |
-| POST | /api/audit/log | Log audit event |
+| POST | /api/audit/log | Log an audit event |
 | GET | /api/audit | List audit events |
 
-## Context Headers (v1)
+## MCP STDIO local mode
 
-For multi-tenant use, pass these headers:
-- `x-org-id`: Organization ID
-- `x-user-id`: User ID
-- `x-user-role`: Role (admin/user/viewer)
-- `x-project-id`: Project ID
+The STDIO process is a separate local integration path and retains its local default context. Run it only for a trusted, single-user local process. Do not expose STDIO through a network bridge or shared multi-user service. The HTTP JWT controls do not authenticate STDIO clients.
 
-Default values are used if headers are missing.
-
-## Claude Desktop Setup
-
-Add to your Claude Desktop config (`~/Library/Application Support/Claude/claude_desktop_config.json` on macOS):
-
-```json
-{
-  "mcpServers": {
-    "the-brain": {
-      "command": "node",
-      "args": ["/Users/YOUR_USERNAME/activi-dev-repos/The-Brain/dist/mcp-stdio.js"],
-      "env": {
-        "SQLITE_PATH": "/Users/YOUR_USERNAME/activi-dev-repos/The-Brain/data/brain.sqlite"
-      }
-    }
-  }
-}
+```bash
+npm run start:stdio
 ```
 
-Replace `YOUR_USERNAME` with your actual username.
+## Environment
 
-### Available MCP Tools
-
-After connecting, Claude Desktop can use:
-
-| Tool | Description |
-|------|-------------|
-| `memory_store` | Store a memory (type, content, tags) |
-| `memory_search` | Search memories by query |
-| `memory_recent` | Get recent memories |
-| `memory_stats` | Get memory statistics |
-| `project_list` | List all projects |
-| `audit_log` | Log an audit event |
-
-### Example Prompts for Claude
-
-```
-"Store this decision: We use JWT with 15min access token and 7 day refresh token"
-
-"Search my memories for JWT configuration"
-
-"List all projects"
-
-"What decisions have we made about authentication?"
-```
-
-## Claude Code CLI Setup
-
-For Claude Code, add to your `.claude/settings.json`:
-
-```json
-{
-  "mcpServers": {
-    "the-brain": {
-      "command": "node",
-      "args": ["/path/to/The-Brain/dist/mcp-stdio.js"]
-    }
-  }
-}
-```
-
-## OpenAI / Codex Integration
-
-For OpenAI Function Calling or Codex, use the tool definitions from `openai-tools.json`:
-
-```javascript
-const tools = require('./openai-tools.json').tools;
-
-const response = await openai.chat.completions.create({
-  model: "gpt-4",
-  messages: [...],
-  tools: tools,
-  tool_choice: "auto"
-});
-```
-
-Then execute the tool calls against the HTTP API.
-
-## Environment Variables
-
-| Variable | Default | Description |
-|----------|---------|-------------|
-| BRAIN_PORT | 7071 | HTTP server port |
-| SQLITE_PATH | ./data/brain.sqlite | SQLite database path |
-
-## Memory Types
-
-- `decision`: Important decisions made
-- `context`: Project context/background
-- `note`: General notes
-- `code_snippet`: Code examples
-- `architecture`: Architecture decisions
-- `config`: Configuration details
-- `error`: Known errors and their causes
-- `solution`: Solutions to problems
+See `.env.example`. Never commit production secrets or real user data.
 
 ## Development
 
 ```bash
-# Run with hot reload (requires nodemon)
+npm run build
+npm test
 npm run dev
-
-# Run STDIO server in dev mode
-npm run dev:stdio
 ```
 
-## License
+## Security boundary and known limitations
 
-MIT - activi-dev
+- HTTP binds to loopback only; remote host binding fails closed.
+- CORS uses exact origin matching and never enables credentials.
+- The service verifies JWT signature, issuer, audience, expiry, not-before, and issued-at bounds.
+- User role and organization are database-derived; project membership is enforced by organization equality.
+- This repository does not implement token issuance, key rotation/JWKS, per-project membership beyond organization membership, TLS termination, or remote deployment.
+- SQLite bootstrap seeds a local admin account only when the organizations table is empty. The HTTP API still requires a trusted token and resolves its user/project against the database.
