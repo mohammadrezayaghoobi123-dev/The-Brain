@@ -19,6 +19,7 @@ export function resolveStdioContext(db: DB, env: StdioEnvironment): RequestConte
   const user = db.prepare("SELECT id, orgId, role FROM users WHERE id = ?").get(userId) as
     { id: string; orgId: string; role: string } | undefined;
   if (!user) throw new Error("Configured STDIO user does not exist");
+  if (!["admin", "user", "viewer"].includes(user.role)) throw new Error("Configured STDIO user has an unsupported role");
 
   const project = db.prepare("SELECT id, orgId FROM projects WHERE id = ?").get(projectId) as
     { id: string; orgId: string } | undefined;
