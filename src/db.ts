@@ -4,7 +4,7 @@ import path from "node:path";
 
 export type DB = Database.Database;
 
-const CURRENT_SCHEMA_VERSION = 2;
+const CURRENT_SCHEMA_VERSION = 3;
 
 const LEGACY_REQUIRED_COLUMNS: Record<string, string[]> = {
   orgs: ["id", "name", "createdAt"],
@@ -191,6 +191,119 @@ function migrateToVersionTwo(db: DB): void {
   transaction.immediate();
 }
 
+function migrateToVersionThree(db: DB): void {
+  const transaction = db.transaction(() => {
+    const memoryMismatches = (db.prepare(`
+      SELECT COUNT(*) AS count
+      FROM memories AS m
+      WHERE NOT EXISTS (
+        SELECT 1 FROM projects AS p
+        WHERE p.id = m.projectId AND p.orgId = m.orgId
+      ) OR NOT EXISTS (
+        SELECT 1 FROM users AS u
+        WHERE u.id = m.userId AND u.orgId = m.orgId
+      )
+    `).get() as { count: number }).count;
+    const auditMismatches = (db.prepare(`
+      SELECT COUNT(*) AS count
+      FROM audit AS a
+      WHERE NOT EXISTS (
+        SELECT 1 FROM projects AS p
+        WHERE p.id = a.projectId AND p.orgId = a.orgId
+      ) OR NOT EXISTS (
+        SELECT 1 FROM users AS u
+        WHERE u.id = a.userId AND u.orgId = a.orgId
+      )
+    `).get() as { count: number }).count;
+    const receiptMismatches = (db.prepare(`
+      SELECT COUNT(*) AS count
+      FROM idempotency_records AS r
+      WHERE NOT EXISTS (
+        SELECT 1 FROM projects AS p
+        WHERE p.id = r.projectId AND p.orgId = r.orgId
+      )
+    `).get() as { count: number }).count;
+
+    if (memoryMismatches || auditMismatches || receiptMismatches) {
+      throw new Error(
+        `Tenant-scope integrity validation failed; memories=${memoryMismatches}, audit=${auditMismatches}, idempotency=${receiptMismatches}. Migration stopped without changing schema version.`,
+      );
+    }
+
+    db.exec(`
+      CREATE TRIGGER IF NOT EXISTS memories_tenant_scope_insert
+      BEFORE INSERT ON memories
+      WHEN NOT EXISTS (
+        SELECT 1 FROM projects p WHERE p.id = NEW.projectId AND p.orgId = NEW.orgId
+      ) OR NOT EXISTS (
+        SELECT 1 FROM users u WHERE u.id = NEW.userId AND u.orgId = NEW.orgId
+      )
+      BEGIN SELECT RAISE(ABORT, 'tenant scope mismatch'); END;
+
+      CREATE TRIGGER IF NOT EXISTS memories_tenant_scope_update
+      BEFORE UPDATE OF orgId, projectId, userId ON memories
+      WHEN NOT EXISTS (
+        SELECT 1 FROM projects p WHERE p.id = NEW.projectId AND p.orgId = NEW.orgId
+      ) OR NOT EXISTS (
+        SELECT 1 FROM users u WHERE u.id = NEW.userId AND u.orgId = NEW.orgId
+      )
+      BEGIN SELECT RAISE(ABORT, 'tenant scope mismatch'); END;
+
+      CREATE TRIGGER IF NOT EXISTS audit_tenant_scope_insert
+      BEFORE INSERT ON audit
+      WHEN NOT EXISTS (
+        SELECT 1 FROM projects p WHERE p.id = NEW.projectId AND p.orgId = NEW.orgId
+      ) OR NOT EXISTS (
+        SELECT 1 FROM users u WHERE u.id = NEW.userId AND u.orgId = NEW.orgId
+      )
+      BEGIN SELECT RAISE(ABORT, 'tenant scope mismatch'); END;
+
+      CREATE TRIGGER IF NOT EXISTS audit_tenant_scope_update
+      BEFORE UPDATE OF orgId, projectId, userId ON audit
+      WHEN NOT EXISTS (
+        SELECT 1 FROM projects p WHERE p.id = NEW.projectId AND p.orgId = NEW.orgId
+      ) OR NOT EXISTS (
+        SELECT 1 FROM users u WHERE u.id = NEW.userId AND u.orgId = NEW.orgId
+      )
+      BEGIN SELECT RAISE(ABORT, 'tenant scope mismatch'); END;
+
+      CREATE TRIGGER IF NOT EXISTS idempotency_tenant_scope_insert
+      BEFORE INSERT ON idempotency_records
+      WHEN NOT EXISTS (
+        SELECT 1 FROM projects p WHERE p.id = NEW.projectId AND p.orgId = NEW.orgId
+      )
+      BEGIN SELECT RAISE(ABORT, 'tenant scope mismatch'); END;
+
+      CREATE TRIGGER IF NOT EXISTS idempotency_tenant_scope_update
+      BEFORE UPDATE OF orgId, projectId ON idempotency_records
+      WHEN NOT EXISTS (
+        SELECT 1 FROM projects p WHERE p.id = NEW.projectId AND p.orgId = NEW.orgId
+      )
+      BEGIN SELECT RAISE(ABORT, 'tenant scope mismatch'); END;
+
+      CREATE TRIGGER IF NOT EXISTS users_tenant_scope_update
+      BEFORE UPDATE OF orgId ON users
+      WHEN NEW.orgId <> OLD.orgId AND (
+        EXISTS (SELECT 1 FROM memories m WHERE m.userId = OLD.id AND m.orgId <> NEW.orgId)
+        OR EXISTS (SELECT 1 FROM audit a WHERE a.userId = OLD.id AND a.orgId <> NEW.orgId)
+      )
+      BEGIN SELECT RAISE(ABORT, 'tenant scope mismatch'); END;
+
+      CREATE TRIGGER IF NOT EXISTS projects_tenant_scope_update
+      BEFORE UPDATE OF orgId ON projects
+      WHEN NEW.orgId <> OLD.orgId AND (
+        EXISTS (SELECT 1 FROM memories m WHERE m.projectId = OLD.id AND m.orgId <> NEW.orgId)
+        OR EXISTS (SELECT 1 FROM audit a WHERE a.projectId = OLD.id AND a.orgId <> NEW.orgId)
+        OR EXISTS (SELECT 1 FROM idempotency_records r WHERE r.projectId = OLD.id AND r.orgId <> NEW.orgId)
+      )
+      BEGIN SELECT RAISE(ABORT, 'tenant scope mismatch'); END;
+    `);
+
+    db.pragma("user_version = 3");
+  });
+  transaction.immediate();
+}
+
 function migrate(db: DB): void {
   let version = Number(db.pragma("user_version", { simple: true }) ?? 0);
   if (!Number.isInteger(version) || version < 0 || version > CURRENT_SCHEMA_VERSION) {
@@ -204,6 +317,10 @@ function migrate(db: DB): void {
   if (version === 1) {
     migrateToVersionTwo(db);
     version = 2;
+  }
+  if (version === 2) {
+    migrateToVersionThree(db);
+    version = 3;
   }
   if (version !== CURRENT_SCHEMA_VERSION) {
     throw new Error(`Database migration did not reach schema version ${CURRENT_SCHEMA_VERSION}`);
