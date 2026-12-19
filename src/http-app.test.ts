@@ -272,3 +272,38 @@ test("internal SQLite error codes are not exposed in HTTP 5xx responses", async 
     assert.equal(JSON.stringify(body).includes("simulated database constraint detail"), false);
   });
 });
+
+
+test("idempotency replay after soft-delete is never reported as a successful save", async () => {
+  await withServer(async (baseUrl, db) => {
+    const headers = {
+      Authorization: `Bearer ${principal.apiToken}`,
+      "Content-Type": "application/json",
+      "Idempotency-Key": "tombstone-replay-regression-key",
+    };
+    const first = await fetch(baseUrl + "/api/brain/entries", {
+      method: "POST", headers, body: JSON.stringify(payload),
+    });
+    assert.equal(first.status, 201);
+    const created = await first.json() as { id: string };
+
+    const deleted = await fetch(baseUrl + `/api/brain/entries/${created.id}`, {
+      method: "DELETE",
+      headers: { Authorization: headers.Authorization },
+    });
+    assert.equal(deleted.status, 200);
+
+    const replay = await fetch(baseUrl + "/api/brain/entries", {
+      method: "POST", headers, body: JSON.stringify(payload),
+    });
+    assert.equal(replay.status, 409);
+    assert.equal((await replay.json() as { code: string }).code, "IDEMPOTENCY_RESULT_TOMBSTONED");
+
+    const recent = await fetch(baseUrl + "/api/brain/recent", {
+      headers: { Authorization: headers.Authorization },
+    });
+    assert.deepEqual(await recent.json(), []);
+    const stored = db.prepare("SELECT deletedAt FROM memories WHERE id = ?").get(created.id) as { deletedAt: string | null };
+    assert.equal(typeof stored.deletedAt, "string");
+  });
+});
