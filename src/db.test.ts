@@ -200,3 +200,32 @@ test("version two migration fails closed on existing cross-tenant rows", () => {
   });
 });
 
+
+
+test("audit append-only guard blocks INSERT OR REPLACE from replacing an existing event", () => {
+  withTempDb((file) => {
+    const db = openDb(file);
+    try {
+      db.prepare("INSERT INTO orgs(id,name) VALUES (?,?)").run("org-a", "A");
+      db.prepare("INSERT INTO users(id,orgId,email,role) VALUES (?,?,?,?)")
+        .run("user-a", "org-a", "a@example.invalid", "service");
+      db.prepare("INSERT INTO projects(id,orgId,name) VALUES (?,?,?)")
+        .run("project-a", "org-a", "A");
+      db.prepare("INSERT INTO audit (id,orgId,projectId,userId,action,metaJson) VALUES (?,?,?,?,?,?)")
+        .run("audit-a", "org-a", "project-a", "user-a", "memory.deleted", '{"memoryId":"original"}');
+
+      assert.throws(() => db.prepare(
+        "INSERT OR REPLACE INTO audit (id,orgId,projectId,userId,action,metaJson) VALUES (?,?,?,?,?,?)",
+      ).run("audit-a", "org-a", "project-a", "user-a", "client.reported", '{"forged":true}'), /append-only/i);
+
+      const row = db.prepare("SELECT action, metaJson FROM audit WHERE id = ?").get("audit-a") as {
+        action: string;
+        metaJson: string;
+      };
+      assert.equal(row.action, "memory.deleted");
+      assert.equal(row.metaJson, '{"memoryId":"original"}');
+    } finally {
+      db.close();
+    }
+  });
+});
