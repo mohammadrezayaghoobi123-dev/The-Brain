@@ -57,6 +57,29 @@ test("health routes are public and reveal no service identity", async () => {
   });
 });
 
+test("authenticated identity exposes only the fixed Backend scope and ignores caller identity headers", async () => {
+  await withServer(async (baseUrl) => {
+    const unauthorized = await fetch(baseUrl + "/api/brain/identity");
+    assert.equal(unauthorized.status, 401);
+
+    const response = await fetch(baseUrl + "/api/brain/identity", {
+      headers: {
+        Authorization: `Bearer ${principal.apiToken}`,
+        "x-org-id": "attacker-org",
+        "x-project-id": "attacker-project",
+        "x-user-role": "admin",
+      },
+    });
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), {
+      identityVersion: 1,
+      orgId: "org-a",
+      projectId: "project-a",
+      role: "service",
+    });
+  });
+});
+
 test("Brain entries require bearer auth and return complete records", async () => {
   await withServer(async (baseUrl) => {
     const denied = await fetch(baseUrl + "/api/brain/entries", {
