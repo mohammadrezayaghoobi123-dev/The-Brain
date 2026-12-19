@@ -124,3 +124,30 @@ The cross-repository suite MUST prove:
 - No live signer, secret, Access application, key binding, deployment or Production change exists.
 
 **Disposition: CANDIDATE / DESIGN ONLY. Actor routes remain disabled.**
+
+
+## 10. Backend and Directory topology evidence — 2026-12-19
+
+### Backend source topology (verified)
+
+Inspection of the exact Backend PR #2 candidate branch `feature/backend-hub-contract-v1-20261218` found:
+
+- `src/http.ts` creates one `better-sqlite3` connection via `openDb(SQLITE_PATH)` and starts one Node HTTP server bound to `127.0.0.1`.
+- `src/db.ts` enables SQLite WAL and a 5-second busy timeout. Its durable idempotency table is local SQLite state; WAL/busy_timeout do not establish a cross-host transaction or shared replay authority.
+- `.env.example` defaults `SQLITE_PATH=./data/brain.sqlite`; the path is configurable but no shared-volume, multi-writer, distributed database, or replica-coordination contract is present in the inspected source/configuration.
+- The source therefore proves a single-process, loopback HTTP deployment model for this candidate. It does **not** prove the actual deployed process count, host/volume durability, filesystem semantics, backup/restore behavior, or whether an external supervisor starts multiple copies. Those deployment facts remain **UNKNOWN**.
+
+### Directory source topology (verified)
+
+- Worker PR #750 binds `TENANT_DIRECTORY` as a Cloudflare Durable Object namespace in `cloud-engineering-connector/wrangler.toml`.
+- `identity/tenant-directory-adapter.js` obtains a Durable Object stub from that namespace and calls it from within the Worker runtime. The inspected adapter is an in-process Worker integration surface, not a public Backend HTTP endpoint or a Backend-reachable service binding.
+- No authenticated Backend-to-Worker/Directory network endpoint or workload-authentication protocol was established by the inspected files. The adapter's existence does not make the Cloudflare Durable Object directly callable from the Node Backend.
+
+### Consequence / fail-closed gate
+
+1. Do not implement or claim a multi-replica replay/challenge store using the current local SQLite file until deployment topology and storage semantics are independently evidenced.
+2. Do not wire Backend directly to the Worker adapter or assume a Cloudflare service binding is available from Node. A separately authenticated, bounded Worker ingress/API or an explicitly supported private transport must be designed and threat-reviewed first.
+3. For the current candidate, Actor-scoped routes remain disabled. The existing single-process SQLite transaction boundary may be evaluated for a strictly single-instance test implementation only; it is not approval for production activation or multi-instance correctness.
+4. Before any implementation, obtain deployment evidence for process count, host/container model, persistent volume, SQLite filesystem guarantees, failover/restart behavior, and the exact Backend-to-Directory transport. Then run concurrent redemption and process-restart tests against that topology.
+
+**Evidence disposition:** source-level topology = provisionally established; deployed topology and authenticated cross-runtime transport = unknown. No production architecture decision is inferred from source files alone.
