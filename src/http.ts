@@ -7,6 +7,7 @@ import {
   getCtx,
 } from "./context.js";
 import type { RequestContext } from "./context.js";
+import { normalizeHttpError } from "./http-errors.js";
 import { createTools } from "./tools.js";
 
 dotenv.config();
@@ -39,20 +40,10 @@ function routeContext(req: express.Request): RequestContext {
 }
 
 function respondRouteError(res: Response, error: unknown): void {
-  const candidate = error as { status?: unknown; name?: unknown; message?: unknown };
-  const explicitStatus = candidate?.status;
-  const status =
-    typeof explicitStatus === "number" &&
-    Number.isInteger(explicitStatus) &&
-    explicitStatus >= 400 &&
-    explicitStatus <= 599
-      ? explicitStatus
-      : candidate?.name === "ZodError"
-        ? 400
-        : 500;
-  const message =
-    typeof candidate?.message === "string" ? candidate.message : "Internal server error";
-  res.status(status).json({ error: message });
+  // Keep diagnostic detail in server logs only; never return internal errors.
+  console.error("[the-brain] HTTP route error", error);
+  const normalized = normalizeHttpError(error);
+  res.status(normalized.status).json({ error: normalized.message });
 }
 
 // Projects
@@ -131,8 +122,8 @@ app.get("/api/audit", (req, res) => {
   }
 });
 
-// Final error handler preserves explicit HTTP status codes (401/403/503/400).
-app.use((error: any, _req: any, res: Response, _next: any) => {
+// Final error handler preserves explicit HTTP status codes and safe response bodies.
+app.use((error: unknown, _req: express.Request, res: Response, _next: express.NextFunction) => {
   respondRouteError(res, error);
 });
 
