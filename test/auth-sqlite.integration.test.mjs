@@ -14,6 +14,7 @@ function withDatabase(run) {
     db.prepare("INSERT INTO orgs (id, name) VALUES (?, ?)").run("org-b", "Organization B");
     db.prepare("INSERT INTO users (id, orgId, email, role) VALUES (?, ?, ?, ?)").run("user-b", "org-b", "user-b@example.test", "viewer");
     db.prepare("INSERT INTO projects (id, orgId, name) VALUES (?, ?, ?)").run("project-b", "org-b", "Project B");
+    db.prepare("INSERT INTO users (id, orgId, email, role) VALUES (?, ?, ?, ?)").run("user-unknown-role", "org-b", "unknown@example.test", "superadmin");
     return run(db);
   } finally {
     db.close();
@@ -41,5 +42,18 @@ test("HTTP identity resolver rejects a real cross-organization project", () => {
       sub: "user-b", project_id: "project-b", iss: "issuer", aud: "audience", exp: 9999999999, iat: 1
     });
     assert.deepEqual(allowed, { orgId: "org-b", userId: "user-b", role: "viewer", projectId: "project-b" });
+  });
+});
+
+test("HTTP and STDIO identity resolvers reject unknown database roles", () => {
+  withDatabase((db) => {
+    assert.throws(() => resolveStdioContext(db, {
+      BRAIN_STDIO_ENABLED: "true",
+      BRAIN_STDIO_USER_ID: "user-unknown-role",
+      BRAIN_STDIO_PROJECT_ID: "project-b"
+    }), /unsupported role/);
+    assert.throws(() => resolveRequestContext(db, {
+      sub: "user-unknown-role", project_id: "project-b", iss: "issuer", aud: "audience", exp: 9999999999, iat: 1
+    }), { status: 401 });
   });
 });
