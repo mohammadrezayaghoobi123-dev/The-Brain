@@ -17,6 +17,7 @@ export interface AuthConfig {
   secret: string;
   issuer: string;
   audience: string;
+  maxTokenLifetimeSeconds: number;
 }
 
 function unauthorized(): Error & { status: number } {
@@ -63,8 +64,9 @@ export function verifyAccessToken(token: string, config: AuthConfig, nowSeconds 
     typeof claims.sub !== "string" || claims.sub.length === 0 ||
     typeof claims.project_id !== "string" || claims.project_id.length === 0 ||
     !Number.isFinite(claims.exp) || claims.exp <= nowSeconds ||
-    (claims.nbf !== undefined && (!Number.isFinite(claims.nbf) || claims.nbf > nowSeconds)) ||
-    (claims.iat !== undefined && (!Number.isFinite(claims.iat) || claims.iat > nowSeconds + 60))
+    !Number.isFinite(claims.iat) || claims.iat > nowSeconds + 60 ||
+    claims.exp <= claims.iat || claims.exp - claims.iat > config.maxTokenLifetimeSeconds ||
+    (claims.nbf !== undefined && (!Number.isFinite(claims.nbf) || claims.nbf > nowSeconds || claims.nbf >= claims.exp))
   ) {
     throw unauthorized();
   }
