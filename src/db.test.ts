@@ -73,8 +73,8 @@ test("service principal provisioning refuses to reuse a human administrator iden
       () => provisionServicePrincipal(db as never, principal),
       /conflicts with an existing non-service identity/,
     );
-    assert.equal(db.prepare("SELECT COUNT(*) AS count FROM projects").get().count, 0);
-    assert.equal(db.prepare("SELECT role FROM users WHERE id = ?").get(principal.userId).role, "admin");
+    assert.equal((db.prepare("SELECT COUNT(*) AS count FROM projects").get() as { count: number }).count, 0);
+    assert.equal((db.prepare("SELECT role FROM users WHERE id = ?").get(principal.userId) as { role: string }).role, "admin");
   } finally {
     db.close();
   }
@@ -95,9 +95,9 @@ test("service principal provisioning rejects cross-organization project collisio
       () => provisionServicePrincipal(db as never, principal),
       /belongs to a different organization/,
     );
-    assert.equal(db.prepare("SELECT COUNT(*) AS count FROM users").get().count, 0);
+    assert.equal((db.prepare("SELECT COUNT(*) AS count FROM users").get() as { count: number }).count, 0);
     assert.equal(
-      db.prepare("SELECT orgId FROM projects WHERE id = ?").get(principal.projectId).orgId,
+      (db.prepare("SELECT orgId FROM projects WHERE id = ?").get(principal.projectId) as { orgId: string }).orgId,
       "org-other",
     );
   } finally {
