@@ -62,14 +62,14 @@ export function createServiceAuthMiddleware(
 ): RequestHandler {
   return (req, res, next) => {
     if (!principal) {
-      res.status(503).json({ error: "Backend authentication is not configured" });
+      res.status(503).json({ error: "Backend authentication is not configured", message: "Backend authentication is not configured", code: "AUTH_CONFIGURATION_MISSING" });
       return;
     }
 
     const authorization = req.header("authorization") ?? "";
     const match = /^Bearer ([^\s]+)$/i.exec(authorization);
     if (!match || !tokenMatches(principal.apiToken, match[1])) {
-      res.status(401).json({ error: "Unauthorized" });
+      res.status(401).json({ error: "Unauthorized", message: "Unauthorized", code: "UNAUTHORIZED" });
       return;
     }
 

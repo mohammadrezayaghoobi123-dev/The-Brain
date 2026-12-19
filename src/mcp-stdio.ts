@@ -26,6 +26,7 @@ import { randomUUID } from "node:crypto";
 import * as readline from "node:readline";
 import { openDb } from "./db.js";
 import { createTools } from "./tools.js";
+import { provisionLocalDevelopmentContext } from "./service-principal.js";
 import type { RequestContext } from "./context.js";
 
 // Default context for MCP (single-user local mode)
@@ -38,6 +39,15 @@ const DEFAULT_CTX: RequestContext = {
 
 const SQLITE_PATH = process.env.SQLITE_PATH ?? "./data/brain.sqlite";
 const db = openDb(SQLITE_PATH);
+const localContextExists = db.prepare("SELECT 1 FROM orgs o JOIN users u ON u.orgId = o.id JOIN projects p ON p.orgId = o.id WHERE o.id = ? AND u.id = ? AND u.role = ? AND p.id = ?").get(DEFAULT_CTX.orgId, DEFAULT_CTX.userId, DEFAULT_CTX.role, DEFAULT_CTX.projectId);
+if (!localContextExists) {
+  if (process.env.BRAIN_ENABLE_LOCAL_DEFAULT_SEED === "true") {
+    provisionLocalDevelopmentContext(db);
+  } else {
+    db.close();
+    throw new Error("Local STDIO context is not provisioned. Run npm run provision:local explicitly, then restart the MCP server.");
+  }
+}
 const tools = createTools(db);
 
 // MCP Protocol types
