@@ -274,3 +274,126 @@ test("internal SQLite error codes are not exposed in HTTP 5xx responses", async 
     assert.equal(JSON.stringify(body).includes("simulated database constraint detail"), false);
   });
 });
+
+
+test("authenticated identity exposes only the fixed Backend scope and ignores caller identity headers", async () => {
+  await withServer(async (baseUrl) => {
+    const unauthorized = await fetch(baseUrl + "/api/brain/identity");
+    assert.equal(unauthorized.status, 401);
+
+    const response = await fetch(baseUrl + "/api/brain/identity", {
+      headers: {
+        Authorization: `Bearer ${principal.apiToken}`,
+        "x-org-id": "attacker-org",
+        "x-project-id": "attacker-project",
+        "x-user-role": "admin",
+      },
+    });
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), {
+      identityVersion: 1,
+      orgId: "org-a",
+      projectId: "project-a",
+      role: "service",
+    });
+  });
+});
+
+test("operation reconciliation is tenant-scoped, read-only, and respects tombstones", async () => {
+  await withServer(async (baseUrl) => {
+    const headers = {
+      Authorization: `Bearer ${principal.apiToken}`,
+      "Content-Type": "application/json",
+    };
+    const operationId = "auto-memory-reconcile-operation-001";
+    const created = await fetch(baseUrl + "/api/brain/entries", {
+      method: "POST",
+      headers: { ...headers, "Idempotency-Key": operationId },
+      body: JSON.stringify(payload),
+    });
+    assert.equal(created.status, 201);
+    const expected = await created.json() as { id: string; content: string };
+
+    const unauthorized = await fetch(baseUrl + "/api/brain/operations/resolve", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ operationId }),
+    });
+    assert.equal(unauthorized.status, 401);
+
+    const missing = await fetch(baseUrl + "/api/brain/operations/resolve", {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ operationId: "operation-that-does-not-exist" }),
+    });
+    assert.equal(missing.status, 200);
+    assert.deepEqual(await missing.json(), { found: false });
+
+    const resolved = await fetch(baseUrl + "/api/brain/operations/resolve", {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ operationId }),
+    });
+    assert.equal(resolved.status, 200);
+    const resolvedBody = await resolved.json() as {
+      found: boolean;
+      entry: { id: string; content: string };
+      status: number;
+    };
+    assert.equal(resolvedBody.found, true);
+    assert.equal(resolvedBody.entry.id, expected.id);
+    assert.equal(resolvedBody.entry.content, expected.content);
+    assert.equal(resolvedBody.status, 201);
+
+    const deleted = await fetch(baseUrl + `/api/brain/entries/${expected.id}`, {
+      method: "DELETE",
+      headers,
+    });
+    assert.equal(deleted.status, 200);
+
+    const tombstoned = await fetch(baseUrl + "/api/brain/operations/resolve", {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ operationId }),
+    });
+    assert.equal(tombstoned.status, 409);
+    assert.equal(
+      (await tombstoned.json() as { code: string }).code,
+      "IDEMPOTENCY_RESULT_TOMBSTONED",
+    );
+  });
+});
+
+test("idempotency replay after soft-delete is never reported as a successful save", async () => {
+  await withServer(async (baseUrl, db) => {
+    const headers = {
+      Authorization: `Bearer ${principal.apiToken}`,
+      "Content-Type": "application/json",
+      "Idempotency-Key": "tombstone-replay-regression-key",
+    };
+    const first = await fetch(baseUrl + "/api/brain/entries", {
+      method: "POST", headers, body: JSON.stringify(payload),
+    });
+    assert.equal(first.status, 201);
+    const created = await first.json() as { id: string };
+
+    const deleted = await fetch(baseUrl + `/api/brain/entries/${created.id}`, {
+      method: "DELETE",
+      headers: { Authorization: headers.Authorization },
+    });
+    assert.equal(deleted.status, 200);
+
+    const replay = await fetch(baseUrl + "/api/brain/entries", {
+      method: "POST", headers, body: JSON.stringify(payload),
+    });
+    assert.equal(replay.status, 409);
+    assert.equal((await replay.json() as { code: string }).code, "IDEMPOTENCY_RESULT_TOMBSTONED");
+
+    const recent = await fetch(baseUrl + "/api/brain/recent", {
+      headers: { Authorization: headers.Authorization },
+    });
+    assert.deepEqual(await recent.json(), []);
+    const stored = db.prepare("SELECT deletedAt FROM memories WHERE id = ?").get(created.id) as { deletedAt: string | null };
+    assert.equal(typeof stored.deletedAt, "string");
+  });
+});
