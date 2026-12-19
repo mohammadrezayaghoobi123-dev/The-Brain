@@ -85,8 +85,8 @@ test("idempotency never reports a soft-deleted result as a successful replay", (
       (error: unknown) => Boolean(
         error &&
         typeof error === "object" &&
-        (error as { status?: number; code?: string }).status === 410 &&
-        (error as { code?: string }).code === "IDEMPOTENCY_RESULT_INACTIVE",
+        (error as { status?: number; code?: string }).status === 409 &&
+        (error as { code?: string }).code === "IDEMPOTENCY_RESULT_TOMBSTONED",
       ),
     );
     assert.equal(tools.brain_entry_recent(ctx, { limit: 10 }).length, 0);
@@ -94,6 +94,36 @@ test("idempotency never reports a soft-deleted result as a successful replay", (
     const fresh = tools.brain_entry_create(ctx, entry, "delete-replay-key-new").entry;
     assert.notEqual(fresh.id, first.id);
     assert.equal(tools.brain_entry_recent(ctx, { limit: 10 }).length, 1);
+  });
+});
+
+test("replay and operation reconciliation reject a receipt that diverges from its persisted memory", () => {
+  withTools((tools, _dbPath, db) => {
+    const operationId = "tampered-receipt-integrity-key";
+    const saved = tools.brain_entry_create(ctx, entry, operationId).entry;
+    const receipt = db.prepare(
+      "SELECT id, responseJson FROM idempotency_records WHERE orgId=? AND projectId=? AND operation=? AND idempotencyKey=?"
+    ).get(ctx.orgId, ctx.projectId, "brain.entries.create", operationId) as {
+      id: string;
+      responseJson: string;
+    };
+    const forged = { ...saved, content: "forged receipt content", metadata: { revision: 999 } };
+    db.prepare("UPDATE idempotency_records SET responseJson=? WHERE id=?")
+      .run(JSON.stringify(forged), receipt.id);
+
+    const isCorruptReceipt = (error: unknown) => Boolean(
+      error &&
+      typeof error === "object" &&
+      (error as { status?: number; code?: string }).status === 409 &&
+      (error as { code?: string }).code === "IDEMPOTENCY_RECEIPT_CORRUPT",
+    );
+
+    assert.throws(() => tools.brain_operation_resolve(ctx, { operationId }), isCorruptReceipt);
+    assert.throws(() => tools.brain_entry_create(ctx, entry, operationId), isCorruptReceipt);
+
+    const persisted = db.prepare("SELECT content FROM memories WHERE id=?").get(saved.id) as { content: string };
+    assert.equal(persisted.content, entry.content);
+    assert.equal((db.prepare("SELECT COUNT(*) AS count FROM memories").get() as { count: number }).count, 1);
   });
 });
 

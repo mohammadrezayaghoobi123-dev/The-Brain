@@ -126,6 +126,79 @@ function entryFromRow(row: Record<string, unknown>): BrainEntry {
   };
 }
 
+function verifiedReceiptEntry(
+  db: DB,
+  ctx: RequestContext,
+  receipt: { requestHash: string; responseStatus: 200 | 201; responseJson: string },
+): BrainEntry {
+  let receiptEntry: unknown;
+  try {
+    receiptEntry = JSON.parse(receipt.responseJson);
+  } catch {
+    throw new RouteError(409, "IDEMPOTENCY_RECEIPT_CORRUPT", "The stored idempotency receipt is malformed");
+  }
+  if (
+    typeof receiptEntry !== "object" ||
+    receiptEntry === null ||
+    Array.isArray(receiptEntry) ||
+    typeof (receiptEntry as { id?: unknown }).id !== "string" ||
+    !(receiptEntry as { id: string }).id
+  ) {
+    throw new RouteError(409, "IDEMPOTENCY_RECEIPT_CORRUPT", "The stored idempotency receipt has an invalid entry");
+  }
+
+  const persisted = db.prepare(`
+    SELECT id, type, content, tags, createdAt, summary, sourceJson, metadataJson, deletedAt
+    FROM memories
+    WHERE id = ? AND orgId = ? AND projectId = ?
+  `).get(
+    (receiptEntry as { id: string }).id,
+    ctx.orgId,
+    ctx.projectId,
+  ) as Record<string, unknown> | undefined;
+
+  if (!persisted) {
+    throw new RouteError(
+      409,
+      "IDEMPOTENCY_RESULT_UNAVAILABLE",
+      "The original idempotent result is no longer available",
+    );
+  }
+  if (persisted.deletedAt !== null) {
+    throw new RouteError(
+      409,
+      "IDEMPOTENCY_RESULT_TOMBSTONED",
+      "The original idempotent result was deleted and cannot be reconciled as an active save",
+    );
+  }
+
+  let persistedEntry: BrainEntry;
+  try {
+    persistedEntry = entryFromRow(persisted);
+  } catch {
+    throw new RouteError(409, "IDEMPOTENCY_RECEIPT_CORRUPT", "The persisted memory record cannot be verified");
+  }
+
+  if (canonicalJson(persistedEntry) !== canonicalJson(receiptEntry)) {
+    throw new RouteError(
+      409,
+      "IDEMPOTENCY_RECEIPT_CORRUPT",
+      "The stored idempotency receipt does not match the persisted memory record",
+    );
+  }
+
+  const { id: _id, timestamp: _timestamp, ...requestPayload } = persistedEntry;
+  if (requestHash(requestPayload) !== receipt.requestHash) {
+    throw new RouteError(
+      409,
+      "IDEMPOTENCY_RECEIPT_CORRUPT",
+      "The stored idempotency receipt request hash does not match the persisted memory record",
+    );
+  }
+
+  return persistedEntry;
+}
+
 function storageSize(db: DB): string {
   const databasePath = db.name;
   if (!databasePath || databasePath === ":memory:") return "0 B";
@@ -222,18 +295,10 @@ export function createTools(db: DB) {
           if (existing.requestHash !== hash) {
             throw new RouteError(409, "IDEMPOTENCY_KEY_REUSED", "Idempotency-Key was already used with a different request");
           }
-          const previousEntry = JSON.parse(existing.responseJson) as BrainEntry;
-          const activeRow = db.prepare("SELECT deletedAt FROM memories WHERE id = ? AND orgId = ? AND projectId = ?")
-            .get(previousEntry.id, ctx.orgId, ctx.projectId) as { deletedAt: string | null } | undefined;
-          if (!activeRow || activeRow.deletedAt !== null) {
-            throw new RouteError(
-              410,
-              "IDEMPOTENCY_RESULT_INACTIVE",
-              "The original idempotent result is no longer active; a new Idempotency-Key is required",
-            );
-          }
+          const replayEntry = verifiedReceiptEntry(db, ctx, existing);
+
           return {
-            entry: previousEntry,
+            entry: replayEntry,
             status: existing.responseStatus,
             replayed: true,
           };
@@ -293,6 +358,33 @@ export function createTools(db: DB) {
     });
 
     return create.immediate();
+  };
+
+  const brain_operation_resolve = (ctx: RequestContext, input: unknown) => {
+    const schema = z.object({
+      operationId: z.string().min(1).max(255).regex(/^[\x21-\x7E]+$/),
+    }).strict();
+    const { operationId } = schema.parse(input);
+
+    const receipt = db.prepare(`
+      SELECT requestHash, responseStatus, responseJson
+      FROM idempotency_records
+      WHERE orgId = ? AND projectId = ? AND operation = ? AND idempotencyKey = ?
+    `).get(ctx.orgId, ctx.projectId, "brain.entries.create", operationId) as {
+      requestHash: string;
+      responseStatus: 200 | 201;
+      responseJson: string;
+    } | undefined;
+
+    if (!receipt) return { found: false as const };
+
+    const entry = verifiedReceiptEntry(db, ctx, receipt);
+
+    return {
+      found: true as const,
+      entry,
+      status: receipt.responseStatus,
+    };
   };
 
   const brain_entry_search = (ctx: RequestContext, input: unknown) => {
@@ -559,6 +651,7 @@ export function createTools(db: DB) {
     audit_log,
     audit_list,
     brain_entry_create,
+    brain_operation_resolve,
     brain_entry_search,
     brain_entry_recent,
     brain_entry_stats,

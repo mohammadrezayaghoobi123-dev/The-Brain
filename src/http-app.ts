@@ -96,6 +96,13 @@ export function createHttpApp(db: DB, principal: ServicePrincipalConfig | null) 
   });
   app.use(express.json({ limit: "2mb", strict: true }));
 
+  // Authenticated identity is derived only from the fixed server-side service principal.
+  // It allows downstream local stores to bind themselves to the actual Backend scope.
+  app.get("/api/brain/identity", (_req, res) => {
+    const context = requestContext(res);
+    res.json({ identityVersion: 1, orgId: context.orgId, projectId: context.projectId, role: context.role });
+  });
+
   // Versioned Hub contract.
   app.post("/api/brain/entries", (req, res) => {
     try {
@@ -105,6 +112,14 @@ export function createHttpApp(db: DB, principal: ServicePrincipalConfig | null) 
         req.header("Idempotency-Key"),
       );
       res.status(result.status).json(result.entry);
+    } catch (error) {
+      sendError(res, error);
+    }
+  });
+
+  app.post("/api/brain/operations/resolve", (req, res) => {
+    try {
+      res.status(200).json(tools.brain_operation_resolve(requestContext(res), req.body));
     } catch (error) {
       sendError(res, error);
     }

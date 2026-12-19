@@ -177,11 +177,38 @@ The Backend exposes the additive Hub-compatible API under `/api/brain/*` while r
 | Method | Endpoint | Behavior |
 |---|---|---|
 | GET | `/api/brain/health` | Public health; no identity data |
+| GET | `/api/brain/identity` | Authenticated fixed service scope (`identityVersion`, `orgId`, `projectId`, `role`); caller identity headers are ignored |
 | POST | `/api/brain/entries` | Full BrainEntry persistence with durable receiver-side Idempotency-Key |
+| POST | `/api/brain/operations/resolve` | Read-only, authenticated lookup of an existing create-operation receipt |
 | GET | `/api/brain/search` | Keyword search with exact type and AND tag filters |
 | GET | `/api/brain/recent` | Direct BrainEntry array |
 | GET | `/api/brain/stats` | Hub-compatible stats fields |
 | DELETE | `/api/brain/entries/:id` | Audited soft delete |
+
+### Authenticated service identity
+
+`GET /api/brain/identity` requires the same Bearer service credential and server-side provisioning checks as other protected `/api/*` routes. It returns only the fixed deployment-configured scope:
+
+```json
+{
+  "identityVersion": 1,
+  "orgId": "<configured-org-id>",
+  "projectId": "<configured-project-id>",
+  "role": "service"
+}
+```
+
+The response is derived from the authenticated server-side service principal. Caller-supplied `x-org-id`, `x-project-id`, `x-user-id`, and `x-user-role` headers are not identity inputs and cannot alter the returned scope. This identifies the configured workload scope; it is not end-user authentication or a tenant-switching API.
+
+### Receipt reconciliation
+
+`POST /api/brain/operations/resolve` requires Bearer authentication and accepts a strict `{ "operationId": "..." }` body. The operation ID is looked up only within the authenticated `orgId`, `projectId`, and `brain.entries.create` operation scope.
+
+- `{ "found": false }` means no receipt currently exists; it is not proof that an in-flight create can no longer commit.
+- `{ "found": true, "entry": ..., "status": 201 }` returns the original persisted active entry without creating or mutating anything.
+- A missing or tombstoned result returns typed HTTP 409; a tombstone is never reported as a successful active write.
+
+The resolver is read-only and does not create, mutate, delete, extend, or release idempotency receipts. An operation ID is not identity or authorization; the fixed Bearer service principal remains mandatory.
 
 Contract v1.2 currently supports **keyword** search only. Requests for `semantic` or `hybrid` return HTTP 501 with `UNSUPPORTED_SEARCH_MODE`; these modes must not be advertised as available until a real search engine is implemented.
 
