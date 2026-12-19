@@ -78,7 +78,7 @@ export function createTools(db: DB) {
   const audit_log = (ctx: RequestContext, input: unknown) => {
     const schema = z.object({
       action: z.string().min(1),
-      meta: z.record(z.any()).optional().default({})
+      meta: z.record(z.string(), z.unknown()).optional().default({})
     });
     const { action, meta } = schema.parse(input);
     const id = randomUUID();
