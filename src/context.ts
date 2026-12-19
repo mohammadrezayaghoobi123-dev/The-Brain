@@ -1,28 +1,96 @@
+import { timingSafeEqual } from "node:crypto";
 import { z } from "zod";
-import type { Request } from "express";
+import type { Request, RequestHandler } from "express";
 
 export const RequestContextSchema = z.object({
   orgId: z.string().min(1),
   userId: z.string().min(1),
-  role: z.string().min(1).default("user"),
-  projectId: z.string().min(1)
+  role: z.string().min(1),
+  projectId: z.string().min(1),
 });
 
 export type RequestContext = z.infer<typeof RequestContextSchema>;
 
+export interface ServicePrincipalConfig {
+  apiToken: string;
+  context: RequestContext;
+}
+
+const ServicePrincipalEnvironmentSchema = z.object({
+  API_TOKEN: z.string().min(32).max(4096),
+  BRAIN_API_ORG_ID: z.string().trim().min(1).max(200),
+  BRAIN_API_USER_ID: z.string().trim().min(1).max(200),
+  BRAIN_API_PROJECT_ID: z.string().trim().min(1).max(200),
+});
+
 /**
- * v1: Kontext kommt über Headers:
- *  x-org-id, x-user-id, x-user-role, x-project-id
- * Später: JWT -> orgId/userId/role/projectId server-side.
+ * Resolve one deployment-controlled service identity.
+ * HTTP identity headers are intentionally not part of this contract.
  */
-export function getCtx(req: Request): RequestContext {
-  const raw = {
-    orgId: req.header("x-org-id") ?? "org-001",
-    userId: req.header("x-user-id") ?? "user-admin-001",
-    role: req.header("x-user-role") ?? "admin",
-    projectId: req.header("x-project-id") ?? "proj-001"
+export function createServicePrincipalConfig(
+  env: NodeJS.ProcessEnv = process.env,
+): ServicePrincipalConfig | null {
+  const parsed = ServicePrincipalEnvironmentSchema.safeParse({
+    API_TOKEN: env.API_TOKEN,
+    BRAIN_API_ORG_ID: env.BRAIN_API_ORG_ID,
+    BRAIN_API_USER_ID: env.BRAIN_API_USER_ID,
+    BRAIN_API_PROJECT_ID: env.BRAIN_API_PROJECT_ID,
+  });
+
+  if (!parsed.success) return null;
+
+  return {
+    apiToken: parsed.data.API_TOKEN,
+    context: RequestContextSchema.parse({
+      orgId: parsed.data.BRAIN_API_ORG_ID,
+      userId: parsed.data.BRAIN_API_USER_ID,
+      role: "service",
+      projectId: parsed.data.BRAIN_API_PROJECT_ID,
+    }),
   };
-  return RequestContextSchema.parse(raw);
+}
+
+function tokenMatches(expected: string, provided: string): boolean {
+  const expectedBytes = Buffer.from(expected, "utf8");
+  const providedBytes = Buffer.from(provided, "utf8");
+  if (expectedBytes.length !== providedBytes.length) return false;
+  return timingSafeEqual(expectedBytes, providedBytes);
+}
+
+export function createServiceAuthMiddleware(
+  principal: ServicePrincipalConfig | null,
+): RequestHandler {
+  return (req, res, next) => {
+    if (!principal) {
+      res.status(503).json({ error: "Backend authentication is not configured" });
+      return;
+    }
+
+    const authorization = req.header("authorization") ?? "";
+    const match = /^Bearer ([^\s]+)$/i.exec(authorization);
+    if (!match || !tokenMatches(principal.apiToken, match[1])) {
+      res.status(401).json({ error: "Unauthorized" });
+      return;
+    }
+
+    res.locals.brainContext = principal.context;
+    next();
+  };
+}
+
+/** Return only the configured service identity; never derive identity from request headers. */
+export function getCtx(
+  _req: Request,
+  principal: ServicePrincipalConfig | null = createServicePrincipalConfig(),
+): RequestContext {
+  if (!principal) {
+    const error: Error & { status?: number } = new Error(
+      "Backend service identity/authentication configuration is missing or invalid",
+    );
+    error.status = 503;
+    throw error;
+  }
+  return principal.context;
 }
 
 export function requireAdmin(ctx: RequestContext) {
