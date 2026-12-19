@@ -78,7 +78,7 @@ export function verifyAccessToken(token: string, config: AuthConfig, nowSeconds 
 export function resolveRequestContext(db: DB, claims: JwtClaims): RequestContext {
   const user = db.prepare("SELECT id, orgId, role FROM users WHERE id = ?").get(claims.sub) as
     { id: string; orgId: string; role: string } | undefined;
-  if (!user) throw unauthorized();
+  if (!user || !["admin", "user", "viewer"].includes(user.role)) throw unauthorized();
 
   const project = db.prepare("SELECT id, orgId FROM projects WHERE id = ?").get(claims.project_id) as
     { id: string; orgId: string } | undefined;
