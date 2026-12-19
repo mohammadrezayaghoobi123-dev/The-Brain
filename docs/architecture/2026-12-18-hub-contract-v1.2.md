@@ -11,6 +11,8 @@ Preserve the Hub's full `BrainEntry` contract and extend The-Brain additively. D
 
 The current HTTP identity model remains one deployment-configured service principal per Backend process. This work does not claim per-user multi-tenant authentication.
 
+The `source.user_id` field and caller-supplied `x-org-id`, `x-user-id`, `x-user-role`, and `x-project-id` headers are not authenticated Actor identity. `source.user_id` is retained only as untrusted provenance supplied by the caller; it never selects the database `orgId`, `projectId`, or `userId`, and it grants no authorization. All HTTP writes in this contract are attributed to the configured service principal. Per-Actor writes remain unsupported until a trusted Actor assertion, issuer/key validation, tenant membership binding, expiry and replay controls are implemented and independently tested.
+
 ## 2. Schema version 2
 
 The migration recognizes:

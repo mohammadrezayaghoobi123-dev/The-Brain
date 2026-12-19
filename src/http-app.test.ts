@@ -139,6 +139,44 @@ test("search, recent, stats and soft delete follow the Hub wire contract", async
   });
 });
 
+test("caller identity headers and source.user_id cannot change persisted service scope", async () => {
+  await withServer(async (baseUrl, db) => {
+    const claimedActorId = "attacker-controlled-actor";
+    const response = await fetch(baseUrl + "/api/brain/entries", {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${principal.apiToken}`,
+        "Content-Type": "application/json",
+        "x-org-id": "attacker-org",
+        "x-user-id": claimedActorId,
+        "x-user-role": "admin",
+        "x-project-id": "attacker-project",
+      },
+      body: JSON.stringify({
+        ...payload,
+        source: { ...payload.source, user_id: claimedActorId },
+      }),
+    });
+    assert.equal(response.status, 201);
+    const entry = await response.json() as { id: string; source: { user_id?: string } };
+    assert.equal(entry.source.user_id, claimedActorId);
+
+    const row = db.prepare(
+      "SELECT orgId, projectId, userId, sourceJson FROM memories WHERE id = ?",
+    ).get(entry.id) as {
+      orgId: string;
+      projectId: string;
+      userId: string;
+      sourceJson: string;
+    } | undefined;
+    assert.ok(row);
+    assert.equal(row.orgId, principal.context.orgId);
+    assert.equal(row.projectId, principal.context.projectId);
+    assert.equal(row.userId, principal.context.userId);
+    assert.equal(JSON.parse(row.sourceJson).user_id, claimedActorId);
+  });
+});
+
 test("database principal mismatch fails closed without blocking public health", async () => {
   const invalid = {
     ...principal,
