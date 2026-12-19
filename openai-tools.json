@@ -118,13 +118,13 @@
       "type": "function",
       "function": {
         "name": "audit_log",
-        "description": "Log an audit event",
+        "description": "Submit client-reported activity. The Backend records it as client.reported; it does not establish a verified end-user actor or trusted security event.",
         "parameters": {
           "type": "object",
           "properties": {
             "action": {
               "type": "string",
-              "description": "Action name (e.g., 'chat.send', 'file.edit')"
+              "description": "Caller-reported activity label; stored as metadata, not as a trusted Backend action"
             },
             "meta": {
               "type": "object",

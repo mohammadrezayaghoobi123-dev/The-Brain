@@ -1,106 +1,265 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import Database from "better-sqlite3";
 import { test } from "node:test";
-import { provisionServicePrincipal } from "./db.js";
+import { openDb } from "./db.js";
 
-function createSchema() {
-  const db = new Database(":memory:");
-  db.pragma("foreign_keys = ON");
-  db.exec(`
-    CREATE TABLE orgs (id TEXT PRIMARY KEY, name TEXT NOT NULL);
-    CREATE TABLE users (
-      id TEXT PRIMARY KEY,
-      orgId TEXT NOT NULL,
-      email TEXT NOT NULL,
-      role TEXT NOT NULL,
-      FOREIGN KEY(orgId) REFERENCES orgs(id)
-    );
-    CREATE TABLE projects (
-      id TEXT PRIMARY KEY,
-      orgId TEXT NOT NULL,
-      name TEXT NOT NULL,
-      FOREIGN KEY(orgId) REFERENCES orgs(id)
-    );
-  `);
-  return db;
+function withTempDb(run: (file: string) => void): void {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "the-brain-db-test-"));
+  const file = path.join(dir, "brain.sqlite");
+  try {
+    run(file);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 }
 
-const principal = {
-  orgId: "org-service",
-  userId: "user-brain-service",
-  projectId: "project-brain",
-};
+function createLegacyDatabase(file: string): void {
+  const db = new Database(file);
+  db.pragma("foreign_keys = ON");
+  db.exec(`
+    CREATE TABLE orgs (id TEXT PRIMARY KEY, name TEXT NOT NULL, createdAt TEXT NOT NULL DEFAULT (datetime('now')));
+    CREATE TABLE users (id TEXT PRIMARY KEY, orgId TEXT NOT NULL, email TEXT NOT NULL, role TEXT NOT NULL, createdAt TEXT NOT NULL DEFAULT (datetime('now')), FOREIGN KEY(orgId) REFERENCES orgs(id));
+    CREATE TABLE projects (id TEXT PRIMARY KEY, orgId TEXT NOT NULL, name TEXT NOT NULL, description TEXT, createdAt TEXT NOT NULL DEFAULT (datetime('now')), FOREIGN KEY(orgId) REFERENCES orgs(id));
+    CREATE TABLE memories (id TEXT PRIMARY KEY, orgId TEXT NOT NULL, projectId TEXT NOT NULL, userId TEXT NOT NULL, type TEXT NOT NULL, content TEXT NOT NULL, tags TEXT NOT NULL DEFAULT '[]', createdAt TEXT NOT NULL DEFAULT (datetime('now')), FOREIGN KEY(orgId) REFERENCES orgs(id), FOREIGN KEY(projectId) REFERENCES projects(id), FOREIGN KEY(userId) REFERENCES users(id));
+    CREATE TABLE audit (id TEXT PRIMARY KEY, orgId TEXT NOT NULL, projectId TEXT NOT NULL, userId TEXT NOT NULL, action TEXT NOT NULL, metaJson TEXT NOT NULL DEFAULT '{}', createdAt TEXT NOT NULL DEFAULT (datetime('now')), FOREIGN KEY(orgId) REFERENCES orgs(id), FOREIGN KEY(projectId) REFERENCES projects(id), FOREIGN KEY(userId) REFERENCES users(id));
+    INSERT INTO orgs(id,name) VALUES ('org-a','A');
+    INSERT INTO users(id,orgId,email,role) VALUES ('user-a','org-a','a@example.invalid','service');
+    INSERT INTO projects(id,orgId,name) VALUES ('project-a','org-a','A');
+    INSERT INTO memories(id,orgId,projectId,userId,type,content,tags) VALUES ('memory-a','org-a','project-a','user-a','decision','legacy content','["legacy"]');
+  `);
+  db.close();
+}
 
-test("service principal provisioning creates valid FK-linked rows and is idempotent", () => {
-  const db = createSchema();
-  try {
-    provisionServicePrincipal(db as never, principal);
-    provisionServicePrincipal(db as never, principal);
-
-    assert.deepEqual(
-      db.prepare("SELECT id, name FROM orgs").all(),
-      [{ id: "org-service", name: "Service organization org-service" }],
-    );
-    assert.deepEqual(
-      db.prepare("SELECT id, orgId, role FROM users").all(),
-      [{ id: "user-brain-service", orgId: "org-service", role: "service" }],
-    );
-    assert.deepEqual(
-      db.prepare("SELECT id, orgId FROM projects").all(),
-      [{ id: "project-brain", orgId: "org-service" }],
-    );
-    assert.equal(
-      db.prepare("PRAGMA foreign_key_check").all().length,
-      0,
-    );
-  } finally {
-    db.close();
-  }
+test("fresh database receives versioned additive schema without implicit tenant seeds", () => {
+  withTempDb((file) => {
+    const db = openDb(file);
+    try {
+      assert.equal(db.pragma("user_version", { simple: true }), 4);
+      assert.equal(db.pragma("foreign_keys", { simple: true }), 1);
+      const columns = db.prepare("PRAGMA table_info(memories)").all() as Array<{ name: string }>;
+      const names = new Set(columns.map((column) => column.name));
+      for (const name of ["summary", "sourceJson", "metadataJson", "deletedAt", "deletedBy"]) {
+        assert.ok(names.has(name), `missing memories.${name}`);
+      }
+      assert.equal((db.prepare("SELECT COUNT(*) AS count FROM orgs").get() as { count: number }).count, 0);
+      assert.ok(db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='idempotency_records'").get());
+    } finally {
+      db.close();
+    }
+  });
 });
 
-test("service principal provisioning refuses to reuse a human administrator identity", () => {
-  const db = createSchema();
-  try {
-    db.prepare("INSERT INTO orgs (id, name) VALUES (?, ?)").run("org-service", "Existing");
-    db.prepare("INSERT INTO users (id, orgId, email, role) VALUES (?, ?, ?, ?)").run(
-      "user-brain-service",
-      "org-service",
-      "admin@example.invalid",
-      "admin",
-    );
-
-    assert.throws(
-      () => provisionServicePrincipal(db as never, principal),
-      /conflicts with an existing non-service identity/,
-    );
-    assert.equal((db.prepare("SELECT COUNT(*) AS count FROM projects").get() as { count: number }).count, 0);
-    assert.equal((db.prepare("SELECT role FROM users WHERE id = ?").get(principal.userId) as { role: string }).role, "admin");
-  } finally {
-    db.close();
-  }
+test("unversioned legacy database upgrades without losing existing rows", () => {
+  withTempDb((file) => {
+    createLegacyDatabase(file);
+    const db = openDb(file);
+    try {
+      assert.equal(db.pragma("user_version", { simple: true }), 4);
+      const row = db.prepare("SELECT id, content, tags, summary, sourceJson FROM memories WHERE id='memory-a'").get() as {
+        id: string; content: string; tags: string; summary: string | null; sourceJson: string | null;
+      };
+      assert.deepEqual(row, {
+        id: "memory-a",
+        content: "legacy content",
+        tags: '["legacy"]',
+        summary: null,
+        sourceJson: null,
+      });
+      assert.deepEqual(db.pragma("foreign_key_check"), []);
+    } finally {
+      db.close();
+    }
+  });
 });
 
-test("service principal provisioning rejects cross-organization project collisions atomically", () => {
-  const db = createSchema();
-  try {
-    db.prepare("INSERT INTO orgs (id, name) VALUES (?, ?)").run("org-service", "Service");
-    db.prepare("INSERT INTO orgs (id, name) VALUES (?, ?)").run("org-other", "Other");
-    db.prepare("INSERT INTO projects (id, orgId, name) VALUES (?, ?, ?)").run(
-      "project-brain",
-      "org-other",
-      "Foreign project",
-    );
+test("migration is idempotent across repeated opens", () => {
+  withTempDb((file) => {
+    const first = openDb(file);
+    first.close();
+    const second = openDb(file);
+    try {
+      assert.equal(second.pragma("user_version", { simple: true }), 4);
+      assert.equal((second.prepare("SELECT COUNT(*) AS count FROM idempotency_records").get() as { count: number }).count, 0);
+    } finally {
+      second.close();
+    }
+  });
+});
 
-    assert.throws(
-      () => provisionServicePrincipal(db as never, principal),
-      /belongs to a different organization/,
-    );
-    assert.equal((db.prepare("SELECT COUNT(*) AS count FROM users").get() as { count: number }).count, 0);
-    assert.equal(
-      (db.prepare("SELECT orgId FROM projects WHERE id = ?").get(principal.projectId) as { orgId: string }).orgId,
-      "org-other",
-    );
-  } finally {
-    db.close();
-  }
+test("unknown unversioned database shape fails closed without stamping a version", () => {
+  withTempDb((file) => {
+    const raw = new Database(file);
+    raw.exec("CREATE TABLE memories (id TEXT PRIMARY KEY, unrelated TEXT)");
+    raw.close();
+    assert.throws(() => openDb(file), /legacy schema|unsupported|migration/i);
+    const verify = new Database(file);
+    try {
+      assert.equal(verify.pragma("user_version", { simple: true }), 0);
+    } finally {
+      verify.close();
+    }
+  });
+});
+
+test("tenant-scope triggers reject cross-tenant memories, audit events and idempotency receipts", () => {
+  withTempDb((file) => {
+    const db = openDb(file);
+    try {
+      db.prepare("INSERT INTO orgs(id,name) VALUES (?,?)").run("org-a", "A");
+      db.prepare("INSERT INTO orgs(id,name) VALUES (?,?)").run("org-b", "B");
+      db.prepare("INSERT INTO users(id,orgId,email,role) VALUES (?,?,?,?)")
+        .run("user-a", "org-a", "a@example.invalid", "service");
+      db.prepare("INSERT INTO users(id,orgId,email,role) VALUES (?,?,?,?)")
+        .run("user-b", "org-b", "b@example.invalid", "service");
+      db.prepare("INSERT INTO projects(id,orgId,name) VALUES (?,?,?)")
+        .run("project-a", "org-a", "A");
+      db.prepare("INSERT INTO projects(id,orgId,name) VALUES (?,?,?)")
+        .run("project-b", "org-b", "B");
+
+      assert.throws(() => db.prepare(`
+        INSERT INTO memories (id,orgId,projectId,userId,type,content,tags)
+        VALUES ('bad-project','org-a','project-b','user-a','decision','x','[]')
+      `).run(), /tenant scope mismatch/i);
+      assert.throws(() => db.prepare(`
+        INSERT INTO memories (id,orgId,projectId,userId,type,content,tags)
+        VALUES ('bad-user','org-a','project-a','user-b','decision','x','[]')
+      `).run(), /tenant scope mismatch/i);
+      assert.throws(() => db.prepare(`
+        INSERT INTO audit (id,orgId,projectId,userId,action,metaJson)
+        VALUES ('bad-audit','org-a','project-b','user-a','client.reported','{}')
+      `).run(), /tenant scope mismatch/i);
+      assert.throws(() => db.prepare(`
+        INSERT INTO idempotency_records
+          (id,orgId,projectId,operation,idempotencyKey,requestHash,responseStatus,responseJson,createdAt)
+        VALUES ('bad-receipt','org-a','project-b','brain.entries.create','key','hash',201,'{}',datetime('now'))
+      `).run(), /tenant scope mismatch/i);
+    } finally {
+      db.close();
+    }
+  });
+});
+
+test("tenant-scope triggers prevent moving referenced users and projects across tenants", () => {
+  withTempDb((file) => {
+    const db = openDb(file);
+    try {
+      db.prepare("INSERT INTO orgs(id,name) VALUES (?,?)").run("org-a", "A");
+      db.prepare("INSERT INTO orgs(id,name) VALUES (?,?)").run("org-b", "B");
+      db.prepare("INSERT INTO users(id,orgId,email,role) VALUES (?,?,?,?)")
+        .run("user-a", "org-a", "a@example.invalid", "service");
+      db.prepare("INSERT INTO projects(id,orgId,name) VALUES (?,?,?)")
+        .run("project-a", "org-a", "A");
+      db.prepare(`
+        INSERT INTO memories (id,orgId,projectId,userId,type,content,tags)
+        VALUES ('memory-a','org-a','project-a','user-a','decision','x','[]')
+      `).run();
+
+      assert.throws(() => db.prepare("UPDATE users SET orgId='org-b' WHERE id='user-a'").run(), /tenant scope mismatch/i);
+      assert.throws(() => db.prepare("UPDATE projects SET orgId='org-b' WHERE id='project-a'").run(), /tenant scope mismatch/i);
+      assert.equal((db.prepare("SELECT orgId FROM users WHERE id='user-a'").get() as { orgId: string }).orgId, "org-a");
+      assert.equal((db.prepare("SELECT orgId FROM projects WHERE id='project-a'").get() as { orgId: string }).orgId, "org-a");
+    } finally {
+      db.close();
+    }
+  });
+});
+
+test("version two migration fails closed on existing cross-tenant rows", () => {
+  withTempDb((file) => {
+    const seeded = openDb(file);
+    seeded.prepare("INSERT INTO orgs(id,name) VALUES (?,?)").run("org-a", "A");
+    seeded.prepare("INSERT INTO orgs(id,name) VALUES (?,?)").run("org-b", "B");
+    seeded.prepare("INSERT INTO users(id,orgId,email,role) VALUES (?,?,?,?)")
+      .run("user-a", "org-a", "a@example.invalid", "service");
+    seeded.prepare("INSERT INTO projects(id,orgId,name) VALUES (?,?,?)")
+      .run("project-b", "org-b", "B");
+    seeded.exec("DROP TRIGGER memories_tenant_scope_insert; DROP TRIGGER memories_tenant_scope_update;");
+    seeded.prepare(`
+      INSERT INTO memories (id,orgId,projectId,userId,type,content,tags)
+      VALUES ('legacy-bad','org-a','project-b','user-a','decision','bad','[]')
+    `).run();
+    seeded.pragma("user_version = 2");
+    seeded.close();
+
+    assert.throws(() => openDb(file), /Tenant-scope integrity validation failed/i);
+    const verify = new Database(file);
+    try {
+      assert.equal(verify.pragma("user_version", { simple: true }), 2);
+      assert.ok(verify.prepare("SELECT id FROM memories WHERE id='legacy-bad'").get());
+      assert.equal(verify.prepare(
+        "SELECT COUNT(*) AS count FROM sqlite_master WHERE type='trigger' AND name='memories_tenant_scope_insert'",
+      ).get() && (verify.prepare(
+        "SELECT COUNT(*) AS count FROM sqlite_master WHERE type='trigger' AND name='memories_tenant_scope_insert'",
+      ).get() as { count: number }).count, 0);
+    } finally {
+      verify.close();
+    }
+  });
+});
+
+
+
+test("audit append-only guard blocks INSERT OR REPLACE from replacing an existing event", () => {
+  withTempDb((file) => {
+    const db = openDb(file);
+    try {
+      db.prepare("INSERT INTO orgs(id,name) VALUES (?,?)").run("org-a", "A");
+      db.prepare("INSERT INTO users(id,orgId,email,role) VALUES (?,?,?,?)")
+        .run("user-a", "org-a", "a@example.invalid", "service");
+      db.prepare("INSERT INTO projects(id,orgId,name) VALUES (?,?,?)")
+        .run("project-a", "org-a", "A");
+      db.prepare("INSERT INTO audit (id,orgId,projectId,userId,action,metaJson) VALUES (?,?,?,?,?,?)")
+        .run("audit-a", "org-a", "project-a", "user-a", "memory.deleted", '{"memoryId":"original"}');
+
+      assert.equal(db.pragma("recursive_triggers", { simple: true }), 1);
+      assert.throws(() => db.prepare(
+        "INSERT OR REPLACE INTO audit (id,orgId,projectId,userId,action,metaJson) VALUES (?,?,?,?,?,?)",
+      ).run("audit-a", "org-a", "project-a", "user-a", "client.reported", '{"forged":true}'), /append-only/i);
+
+      const row = db.prepare("SELECT action, metaJson FROM audit WHERE id = ?").get("audit-a") as {
+        action: string;
+        metaJson: string;
+      };
+      assert.equal(row.action, "memory.deleted");
+      assert.equal(row.metaJson, '{"memoryId":"original"}');
+    } finally {
+      db.close();
+    }
+  });
+});
+
+
+test("audit schema blocks replacement from SQLite connections with default trigger settings", () => {
+  withTempDb((file) => {
+    const appDb = openDb(file);
+    appDb.prepare("INSERT INTO orgs(id,name) VALUES (?,?)").run("org-a", "A");
+    appDb.prepare("INSERT INTO users(id,orgId,email,role) VALUES (?,?,?,?)")
+      .run("user-a", "org-a", "a@example.invalid", "service");
+    appDb.prepare("INSERT INTO projects(id,orgId,name) VALUES (?,?,?)")
+      .run("project-a", "org-a", "A");
+    appDb.prepare("INSERT INTO audit (id,orgId,projectId,userId,action,metaJson) VALUES (?,?,?,?,?,?)")
+      .run("audit-a", "org-a", "project-a", "user-a", "memory.deleted", '{"memoryId":"original"}');
+    appDb.close();
+
+    const externalDb = new Database(file);
+    try {
+      assert.equal(externalDb.pragma("user_version", { simple: true }), 4);
+      assert.equal(externalDb.pragma("recursive_triggers", { simple: true }), 0);
+      assert.throws(() => externalDb.prepare(
+        "INSERT OR REPLACE INTO audit (id,orgId,projectId,userId,action,metaJson) VALUES (?,?,?,?,?,?)",
+      ).run("audit-a", "org-a", "project-a", "user-a", "client.reported", '{"forged":true}'), /append-only/i);
+
+      const row = externalDb.prepare("SELECT action, metaJson FROM audit WHERE id = ?").get("audit-a") as {
+        action: string;
+        metaJson: string;
+      };
+      assert.equal(row.action, "memory.deleted");
+      assert.equal(row.metaJson, '{"memoryId":"original"}');
+    } finally {
+      externalDb.close();
+    }
+  });
 });

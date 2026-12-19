@@ -10,11 +10,13 @@
     "build": "tsc",
     "start": "node dist/http.js",
     "start:stdio": "node dist/mcp-stdio.js",
-    "test": "npm run build && node --test dist/context.test.js dist/db.test.js dist/http-errors.test.js dist/tools.test.js"
+    "test": "npm run build && node --test dist/context.test.js dist/db.test.js dist/brain-contract.test.js dist/service-principal.test.js dist/http-app.test.js dist/tools.test.js dist/http-config.test.js",
+    "provision:service": "npm run build && node dist/provision-service.js",
+    "provision:local": "npm run build && node dist/provision-local.js"
   },
   "keywords": [
     "mcp",
-    "backend",
+    "brain",
     "memory",
     "claude"
   ],
@@ -26,7 +28,7 @@
     "dotenv": "^16.4.7",
     "express": "^4.21.2",
     "uuid": "^11.0.5",
-    "zod": "^4.6.7"
+    "zod": "4.6.7"
   },
   "devDependencies": {
     "@types/better-sqlite3": "^7.6.12",
@@ -37,5 +39,8 @@
     "nodemon": "^3.1.9",
     "ts-node": "^10.9.2",
     "typescript": "^5.7.2"
+  },
+  "allowScripts": {
+    "better-sqlite3@11.10.0": true
   }
 }

@@ -57,23 +57,39 @@ function tokenMatches(expected: string, provided: string): boolean {
   return timingSafeEqual(expectedBytes, providedBytes);
 }
 
+const ServicePrincipalContextSchema = RequestContextSchema.extend({
+  role: z.literal("service"),
+}).strict();
+
+function isValidServicePrincipal(principal: ServicePrincipalConfig | null): principal is ServicePrincipalConfig {
+  if (!principal || typeof principal.apiToken !== "string") return false;
+  const tokenBytes = Buffer.byteLength(principal.apiToken, "utf8");
+  if (tokenBytes < 32 || tokenBytes > 4096) return false;
+  return ServicePrincipalContextSchema.safeParse(principal.context).success;
+}
+
 export function createServiceAuthMiddleware(
   principal: ServicePrincipalConfig | null,
 ): RequestHandler {
   return (req, res, next) => {
-    if (!principal) {
-      res.status(503).json({ error: "Backend authentication is not configured" });
+    if (!isValidServicePrincipal(principal)) {
+      res.status(503).json({
+        error: "Backend service identity configuration is invalid",
+        message: "Backend service identity configuration is invalid",
+        code: "SERVICE_PRINCIPAL_CONFIGURATION_INVALID",
+      });
       return;
     }
 
     const authorization = req.header("authorization") ?? "";
     const match = /^Bearer ([^\s]+)$/i.exec(authorization);
     if (!match || !tokenMatches(principal.apiToken, match[1])) {
-      res.status(401).json({ error: "Unauthorized" });
+      res.status(401).json({ error: "Unauthorized", message: "Unauthorized", code: "UNAUTHORIZED" });
       return;
     }
 
-    res.locals.brainContext = principal.context;
+    const context = ServicePrincipalContextSchema.parse(principal.context);
+    res.locals.brainContext = context;
     next();
   };
 }
@@ -83,14 +99,14 @@ export function getCtx(
   _req: Request,
   principal: ServicePrincipalConfig | null = createServicePrincipalConfig(),
 ): RequestContext {
-  if (!principal) {
+  if (!isValidServicePrincipal(principal)) {
     const error: Error & { status?: number } = new Error(
       "Backend service identity/authentication configuration is missing or invalid",
     );
     error.status = 503;
     throw error;
   }
-  return principal.context;
+  return ServicePrincipalContextSchema.parse(principal.context);
 }
 
 export function requireAdmin(ctx: RequestContext) {

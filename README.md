@@ -20,7 +20,7 @@ npm run build
 
 # Run HTTP server (for Dashboard/API)
 npm start
-# Server runs on http://127.0.0.1:7071
+# Default bind is 127.0.0.1:7071; configure BRAIN_HOST explicitly for container networking
 
 # Run MCP STDIO server (for Claude Desktop)
 npm run start:stdio
@@ -50,6 +50,8 @@ The HTTP service principal is configured only by the deployment environment:
 - `BRAIN_API_PROJECT_ID`: fixed project scope
 
 HTTP `x-org-id`, `x-user-id`, `x-user-role`, and `x-project-id` headers are ignored. The HTTP role is always `service`; it cannot be elevated by a caller. Do not describe this as full multi-tenant authentication: a trusted JWT/identity issuer and server-side membership authorization are still required for per-user or cross-tenant access. CORS is not enabled by the HTTP service; expose it through a same-origin gateway or a separately reviewed origin allowlist.
+
+The HTTP listener binds to `127.0.0.1` by default. Any non-loopback bind (including `0.0.0.0` or `::`) additionally requires `BRAIN_ALLOW_NON_LOOPBACK_BIND=true`. Set that acknowledgement only after verifying that a private container/network boundary restricts reachability; the flag does not enforce network isolation. Retain Bearer authentication and terminate external TLS at a reviewed reverse proxy. Do not expose the raw HTTP listener directly to the public Internet.
 
 The MCP STDIO process remains a separate local single-user mode and does not use HTTP bearer authentication. Do not expose STDIO defaults as a remote multi-tenant security boundary.
 
@@ -135,6 +137,7 @@ Then execute the tool calls against the HTTP API.
 | Variable | Default | Description |
 |----------|---------|-------------|
 | BRAIN_PORT | 7071 | HTTP server port |
+| BRAIN_HOST | 127.0.0.1 | IP address to bind; use 0.0.0.0 only on a protected private network |
 | SQLITE_PATH | ./data/brain.sqlite | SQLite database path |
 | API_TOKEN | — | Required HTTP Bearer token; minimum 32 characters |
 | BRAIN_API_ORG_ID | — | Required server-owned organization scope |
@@ -165,3 +168,48 @@ npm run dev:stdio
 ## License
 
 MIT - activi-dev
+
+
+## Master Brain MCP Hub Contract v1.2
+
+The Backend exposes the additive Hub-compatible API under `/api/brain/*` while retaining the legacy `/api/memory/*` routes.
+
+| Method | Endpoint | Behavior |
+|---|---|---|
+| GET | `/api/brain/health` | Public health; no identity data |
+| POST | `/api/brain/entries` | Full BrainEntry persistence with durable receiver-side Idempotency-Key |
+| GET | `/api/brain/search` | Keyword search with exact type and AND tag filters |
+| GET | `/api/brain/recent` | Direct BrainEntry array |
+| GET | `/api/brain/stats` | Hub-compatible stats fields |
+| DELETE | `/api/brain/entries/:id` | Audited soft delete |
+
+Contract v1.2 currently supports **keyword** search only. Requests for `semantic` or `hybrid` return HTTP 501 with `UNSUPPORTED_SEARCH_MODE`; these modes must not be advertised as available until a real search engine is implemented.
+
+### Explicit service-principal provisioning
+
+Set these variables before provisioning:
+
+- `BRAIN_API_ORG_ID`, `BRAIN_API_ORG_NAME`
+- `BRAIN_API_USER_ID`, `BRAIN_API_USER_EMAIL`
+- `BRAIN_API_PROJECT_ID`, `BRAIN_API_PROJECT_NAME`
+
+Then run:
+
+```bash
+npm run provision:service
+```
+
+Provisioning is transactional and idempotent. It creates only missing records, never upgrades an existing admin user, and records an audit event when it creates the service principal. Backend startup does not silently seed or modify identities. If a configured user/project conflicts with the requested scope, provisioning fails without overwriting existing rows.
+
+For local STDIO development only, run `npm run provision:local` explicitly before starting a fresh database. Existing legacy databases are preserved by the additive migration.
+
+
+## Hub service credential mapping
+
+The Hub and Backend use different environment-variable names for the same shared service credential:
+
+- Backend process: set API_TOKEN (minimum 32 characters).
+- MCP Hub process: set BRAIN_API_KEY to the exact same secret value.
+- MCP Hub BRAIN_API_URL: set to the Backend base URL.
+
+The credential authenticates the Hub workload as the Backend's one configured service principal. It does not authenticate an end-user Actor and must not be used as proof of a human identity. Keep the secret in the respective runtime secret stores; never commit it or copy it into repository configuration. This feature branch does not provision or change any live secret.

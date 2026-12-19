@@ -1,84 +1,78 @@
 import Database from "better-sqlite3";
 import fs from "node:fs";
 import path from "node:path";
-import type { RequestContext } from "./context.js";
 
 export type DB = Database.Database;
+
+const CURRENT_SCHEMA_VERSION = 4;
+
+const LEGACY_REQUIRED_COLUMNS: Record<string, string[]> = {
+  orgs: ["id", "name", "createdAt"],
+  users: ["id", "orgId", "email", "role", "createdAt"],
+  projects: ["id", "orgId", "name", "description", "createdAt"],
+  memories: ["id", "orgId", "projectId", "userId", "type", "content", "tags", "createdAt"],
+  audit: ["id", "orgId", "projectId", "userId", "action", "metaJson", "createdAt"],
+};
 
 export function openDb(sqlitePath: string): DB {
   const abs = path.isAbsolute(sqlitePath) ? sqlitePath : path.join(process.cwd(), sqlitePath);
   fs.mkdirSync(path.dirname(abs), { recursive: true });
   const db = new Database(abs);
-  db.pragma("foreign_keys = ON");
-  db.pragma("journal_mode = WAL");
-  migrate(db);
-  return db;
+
+  try {
+    db.pragma("foreign_keys = ON");
+    // SQLite REPLACE deletes conflicting rows; recursive triggers are required
+    // for the audit append-only DELETE guard to observe and reject that delete.
+    db.pragma("recursive_triggers = ON");
+    db.pragma("busy_timeout = 5000");
+    db.pragma("journal_mode = WAL");
+    migrate(db);
+    return db;
+  } catch (error) {
+    db.close();
+    throw error;
+  }
 }
 
-/**
- * Provision the configured HTTP service principal without ever borrowing a
- * seeded human administrator. Existing identifiers are accepted only when
- * their tenant relationships and service role match exactly.
- */
-export function provisionServicePrincipal(
-  db: DB,
-  context: Pick<RequestContext, "orgId" | "userId" | "projectId">,
-): void {
-  const provision = db.transaction(() => {
-    const org = db.prepare("SELECT id FROM orgs WHERE id = ?").get(context.orgId) as
-      | { id: string }
-      | undefined;
-    if (!org) {
-      db.prepare("INSERT INTO orgs (id, name) VALUES (?, ?)").run(
-        context.orgId,
-        `Service organization ${context.orgId}`,
-      );
-    }
-
-    const user = db.prepare("SELECT id, orgId, role FROM users WHERE id = ?").get(context.userId) as
-      | { id: string; orgId: string; role: string }
-      | undefined;
-    if (user) {
-      if (user.orgId !== context.orgId || user.role !== "service") {
-        throw new Error("Configured service user conflicts with an existing non-service identity");
-      }
-    } else {
-      db.prepare("INSERT INTO users (id, orgId, email, role) VALUES (?, ?, ?, ?)").run(
-        context.userId,
-        context.orgId,
-        `service+${encodeURIComponent(context.userId)}@service.invalid`,
-        "service",
-      );
-    }
-
-    const project = db.prepare("SELECT id, orgId FROM projects WHERE id = ?").get(context.projectId) as
-      | { id: string; orgId: string }
-      | undefined;
-    if (project) {
-      if (project.orgId !== context.orgId) {
-        throw new Error("Configured service project belongs to a different organization");
-      }
-    } else {
-      db.prepare("INSERT INTO projects (id, orgId, name) VALUES (?, ?, ?)").run(
-        context.projectId,
-        context.orgId,
-        `Service project ${context.projectId}`,
-      );
-    }
-  });
-
-  provision.immediate();
+function tableExists(db: DB, table: string): boolean {
+  return Boolean(db.prepare(
+    "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?",
+  ).get(table));
 }
 
-function migrate(db: DB) {
+function tableColumns(db: DB, table: string): Set<string> {
+  return new Set(
+    (db.prepare(`PRAGMA table_info("${table}")`).all() as Array<{ name: string }>).map((row) => row.name),
+  );
+}
+
+function validateLegacySchema(db: DB): void {
+  for (const [table, requiredColumns] of Object.entries(LEGACY_REQUIRED_COLUMNS)) {
+    if (!tableExists(db, table)) {
+      throw new Error(`Unsupported unversioned database: missing legacy schema table ${table}`);
+    }
+    const columns = tableColumns(db, table);
+    const missing = requiredColumns.filter((column) => !columns.has(column));
+    if (missing.length > 0) {
+      throw new Error(`Unsupported unversioned database: legacy schema ${table} is missing columns: ${missing.join(", ")}`);
+    }
+  }
+
+  const violations = db.pragma("foreign_key_check") as unknown[];
+  if (violations.length > 0) {
+    throw new Error("Legacy database contains foreign-key violations; migration stopped without modifying data");
+  }
+}
+
+function createLegacyBaseSchema(db: DB): void {
   db.exec(`
-    CREATE TABLE IF NOT EXISTS orgs (
+    CREATE TABLE orgs (
       id TEXT PRIMARY KEY,
       name TEXT NOT NULL,
       createdAt TEXT NOT NULL DEFAULT (datetime('now'))
     );
 
-    CREATE TABLE IF NOT EXISTS users (
+    CREATE TABLE users (
       id TEXT PRIMARY KEY,
       orgId TEXT NOT NULL,
       email TEXT NOT NULL,
@@ -87,7 +81,7 @@ function migrate(db: DB) {
       FOREIGN KEY(orgId) REFERENCES orgs(id)
     );
 
-    CREATE TABLE IF NOT EXISTS projects (
+    CREATE TABLE projects (
       id TEXT PRIMARY KEY,
       orgId TEXT NOT NULL,
       name TEXT NOT NULL,
@@ -96,7 +90,7 @@ function migrate(db: DB) {
       FOREIGN KEY(orgId) REFERENCES orgs(id)
     );
 
-    CREATE TABLE IF NOT EXISTS memories (
+    CREATE TABLE memories (
       id TEXT PRIMARY KEY,
       orgId TEXT NOT NULL,
       projectId TEXT NOT NULL,
@@ -110,7 +104,7 @@ function migrate(db: DB) {
       FOREIGN KEY(userId) REFERENCES users(id)
     );
 
-    CREATE TABLE IF NOT EXISTS audit (
+    CREATE TABLE audit (
       id TEXT PRIMARY KEY,
       orgId TEXT NOT NULL,
       projectId TEXT NOT NULL,
@@ -123,17 +117,235 @@ function migrate(db: DB) {
       FOREIGN KEY(userId) REFERENCES users(id)
     );
 
-    CREATE INDEX IF NOT EXISTS idx_memories_org_project_created ON memories(orgId, projectId, createdAt);
-    CREATE INDEX IF NOT EXISTS idx_audit_org_project_created ON audit(orgId, projectId, createdAt);
+    CREATE INDEX idx_memories_org_project_created ON memories(orgId, projectId, createdAt);
+    CREATE INDEX idx_audit_org_project_created ON audit(orgId, projectId, createdAt);
   `);
+}
 
-  // Seed minimal org/user/project for local testing if empty
-  const orgCount = db.prepare(`SELECT COUNT(*) as c FROM orgs`).get() as any;
-  if (orgCount.c === 0) {
-    db.prepare(`INSERT INTO orgs (id, name) VALUES (?, ?)`).run("org-001", "Activi Dev");
-    db.prepare(`INSERT INTO users (id, orgId, email, role) VALUES (?, ?, ?, ?)`)
-      .run("user-admin-001", "org-001", "admin@activi.dev", "admin");
-    db.prepare(`INSERT INTO projects (id, orgId, name) VALUES (?, ?, ?)`)
-      .run("proj-001", "org-001", "Cloud Agents");
+function migrateToVersionOne(db: DB): void {
+  const appTables = db.prepare(
+    "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'",
+  ).all() as Array<{ name: string }>;
+
+  const transaction = db.transaction(() => {
+    if (appTables.length === 0) {
+      createLegacyBaseSchema(db);
+    } else {
+      validateLegacySchema(db);
+    }
+    db.pragma("user_version = 1");
+  });
+  transaction.immediate();
+}
+
+function migrateToVersionTwo(db: DB): void {
+  const transaction = db.transaction(() => {
+    const memoryColumns = tableColumns(db, "memories");
+    const additions: Array<[string, string]> = [
+      ["summary", "TEXT"],
+      ["sourceJson", "TEXT"],
+      ["metadataJson", "TEXT"],
+      ["deletedAt", "TEXT"],
+      ["deletedBy", "TEXT"],
+    ];
+
+    for (const [column, definition] of additions) {
+      if (!memoryColumns.has(column)) {
+        db.exec(`ALTER TABLE memories ADD COLUMN "${column}" ${definition}`);
+      }
+    }
+
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS idempotency_records (
+        id TEXT PRIMARY KEY,
+        orgId TEXT NOT NULL,
+        projectId TEXT NOT NULL,
+        operation TEXT NOT NULL,
+        idempotencyKey TEXT NOT NULL,
+        requestHash TEXT NOT NULL,
+        responseStatus INTEGER NOT NULL CHECK (responseStatus IN (200, 201)),
+        responseJson TEXT NOT NULL,
+        createdAt TEXT NOT NULL,
+        FOREIGN KEY(orgId) REFERENCES orgs(id),
+        FOREIGN KEY(projectId) REFERENCES projects(id),
+        UNIQUE(orgId, projectId, operation, idempotencyKey)
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_memories_active_org_project_created
+        ON memories(orgId, projectId, createdAt) WHERE deletedAt IS NULL;
+      CREATE INDEX IF NOT EXISTS idx_idempotency_created
+        ON idempotency_records(createdAt);
+      CREATE TRIGGER IF NOT EXISTS audit_append_only_update
+        BEFORE UPDATE ON audit BEGIN
+          SELECT RAISE(ABORT, 'audit is append-only');
+        END;
+      CREATE TRIGGER IF NOT EXISTS audit_append_only_delete
+        BEFORE DELETE ON audit BEGIN
+          SELECT RAISE(ABORT, 'audit is append-only');
+        END;
+    `);
+
+    const violations = db.pragma("foreign_key_check") as unknown[];
+    if (violations.length > 0) {
+      throw new Error("Foreign-key validation failed during schema migration");
+    }
+    db.pragma("user_version = 2");
+  });
+  transaction.immediate();
+}
+
+function migrateToVersionThree(db: DB): void {
+  const transaction = db.transaction(() => {
+    const memoryMismatches = (db.prepare(`
+      SELECT COUNT(*) AS count
+      FROM memories AS m
+      WHERE NOT EXISTS (
+        SELECT 1 FROM projects AS p
+        WHERE p.id = m.projectId AND p.orgId = m.orgId
+      ) OR NOT EXISTS (
+        SELECT 1 FROM users AS u
+        WHERE u.id = m.userId AND u.orgId = m.orgId
+      )
+    `).get() as { count: number }).count;
+    const auditMismatches = (db.prepare(`
+      SELECT COUNT(*) AS count
+      FROM audit AS a
+      WHERE NOT EXISTS (
+        SELECT 1 FROM projects AS p
+        WHERE p.id = a.projectId AND p.orgId = a.orgId
+      ) OR NOT EXISTS (
+        SELECT 1 FROM users AS u
+        WHERE u.id = a.userId AND u.orgId = a.orgId
+      )
+    `).get() as { count: number }).count;
+    const receiptMismatches = (db.prepare(`
+      SELECT COUNT(*) AS count
+      FROM idempotency_records AS r
+      WHERE NOT EXISTS (
+        SELECT 1 FROM projects AS p
+        WHERE p.id = r.projectId AND p.orgId = r.orgId
+      )
+    `).get() as { count: number }).count;
+
+    if (memoryMismatches || auditMismatches || receiptMismatches) {
+      throw new Error(
+        `Tenant-scope integrity validation failed; memories=${memoryMismatches}, audit=${auditMismatches}, idempotency=${receiptMismatches}. Migration stopped without changing schema version.`,
+      );
+    }
+
+    db.exec(`
+      CREATE TRIGGER IF NOT EXISTS memories_tenant_scope_insert
+      BEFORE INSERT ON memories
+      WHEN NOT EXISTS (
+        SELECT 1 FROM projects p WHERE p.id = NEW.projectId AND p.orgId = NEW.orgId
+      ) OR NOT EXISTS (
+        SELECT 1 FROM users u WHERE u.id = NEW.userId AND u.orgId = NEW.orgId
+      )
+      BEGIN SELECT RAISE(ABORT, 'tenant scope mismatch'); END;
+
+      CREATE TRIGGER IF NOT EXISTS memories_tenant_scope_update
+      BEFORE UPDATE OF orgId, projectId, userId ON memories
+      WHEN NOT EXISTS (
+        SELECT 1 FROM projects p WHERE p.id = NEW.projectId AND p.orgId = NEW.orgId
+      ) OR NOT EXISTS (
+        SELECT 1 FROM users u WHERE u.id = NEW.userId AND u.orgId = NEW.orgId
+      )
+      BEGIN SELECT RAISE(ABORT, 'tenant scope mismatch'); END;
+
+      CREATE TRIGGER IF NOT EXISTS audit_tenant_scope_insert
+      BEFORE INSERT ON audit
+      WHEN NOT EXISTS (
+        SELECT 1 FROM projects p WHERE p.id = NEW.projectId AND p.orgId = NEW.orgId
+      ) OR NOT EXISTS (
+        SELECT 1 FROM users u WHERE u.id = NEW.userId AND u.orgId = NEW.orgId
+      )
+      BEGIN SELECT RAISE(ABORT, 'tenant scope mismatch'); END;
+
+      CREATE TRIGGER IF NOT EXISTS audit_tenant_scope_update
+      BEFORE UPDATE OF orgId, projectId, userId ON audit
+      WHEN NOT EXISTS (
+        SELECT 1 FROM projects p WHERE p.id = NEW.projectId AND p.orgId = NEW.orgId
+      ) OR NOT EXISTS (
+        SELECT 1 FROM users u WHERE u.id = NEW.userId AND u.orgId = NEW.orgId
+      )
+      BEGIN SELECT RAISE(ABORT, 'tenant scope mismatch'); END;
+
+      CREATE TRIGGER IF NOT EXISTS idempotency_tenant_scope_insert
+      BEFORE INSERT ON idempotency_records
+      WHEN NOT EXISTS (
+        SELECT 1 FROM projects p WHERE p.id = NEW.projectId AND p.orgId = NEW.orgId
+      )
+      BEGIN SELECT RAISE(ABORT, 'tenant scope mismatch'); END;
+
+      CREATE TRIGGER IF NOT EXISTS idempotency_tenant_scope_update
+      BEFORE UPDATE OF orgId, projectId ON idempotency_records
+      WHEN NOT EXISTS (
+        SELECT 1 FROM projects p WHERE p.id = NEW.projectId AND p.orgId = NEW.orgId
+      )
+      BEGIN SELECT RAISE(ABORT, 'tenant scope mismatch'); END;
+
+      CREATE TRIGGER IF NOT EXISTS users_tenant_scope_update
+      BEFORE UPDATE OF orgId ON users
+      WHEN NEW.orgId <> OLD.orgId AND (
+        EXISTS (SELECT 1 FROM memories m WHERE m.userId = OLD.id AND m.orgId <> NEW.orgId)
+        OR EXISTS (SELECT 1 FROM audit a WHERE a.userId = OLD.id AND a.orgId <> NEW.orgId)
+      )
+      BEGIN SELECT RAISE(ABORT, 'tenant scope mismatch'); END;
+
+      CREATE TRIGGER IF NOT EXISTS projects_tenant_scope_update
+      BEFORE UPDATE OF orgId ON projects
+      WHEN NEW.orgId <> OLD.orgId AND (
+        EXISTS (SELECT 1 FROM memories m WHERE m.projectId = OLD.id AND m.orgId <> NEW.orgId)
+        OR EXISTS (SELECT 1 FROM audit a WHERE a.projectId = OLD.id AND a.orgId <> NEW.orgId)
+        OR EXISTS (SELECT 1 FROM idempotency_records r WHERE r.projectId = OLD.id AND r.orgId <> NEW.orgId)
+      )
+      BEGIN SELECT RAISE(ABORT, 'tenant scope mismatch'); END;
+    `);
+
+    db.pragma("user_version = 3");
+  });
+  transaction.immediate();
+}
+
+function migrateToVersionFour(db: DB): void {
+  const transaction = db.transaction(() => {
+    // REPLACE may delete a conflicting row without firing DELETE triggers
+    // when recursive_triggers is disabled on another SQLite connection.
+    // Reject duplicate audit IDs before SQLite applies conflict resolution.
+    db.exec(`
+      CREATE TRIGGER IF NOT EXISTS audit_append_only_insert
+      BEFORE INSERT ON audit
+      WHEN EXISTS (SELECT 1 FROM audit WHERE id = NEW.id)
+      BEGIN SELECT RAISE(ABORT, 'audit is append-only'); END;
+    `);
+    db.pragma("user_version = 4");
+  });
+  transaction.immediate();
+}
+
+function migrate(db: DB): void {
+  let version = Number(db.pragma("user_version", { simple: true }) ?? 0);
+  if (!Number.isInteger(version) || version < 0 || version > CURRENT_SCHEMA_VERSION) {
+    throw new Error(`Unsupported database schema version: ${version}`);
+  }
+
+  if (version === 0) {
+    migrateToVersionOne(db);
+    version = 1;
+  }
+  if (version === 1) {
+    migrateToVersionTwo(db);
+    version = 2;
+  }
+  if (version === 2) {
+    migrateToVersionThree(db);
+    version = 3;
+  }
+  if (version === 3) {
+    migrateToVersionFour(db);
+    version = 4;
+  }
+  if (version !== CURRENT_SCHEMA_VERSION) {
+    throw new Error(`Database migration did not reach schema version ${CURRENT_SCHEMA_VERSION}`);
   }
 }
