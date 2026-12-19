@@ -67,6 +67,18 @@ npm test
 npm run dev
 ```
 
+## Authorization roles
+
+Roles are read from the SQLite `users.role` column. Only `admin`, `user`, and `viewer` are accepted; unknown role values fail closed.
+
+| Role | Read memory/audit/project list | Write memory and audit | Create projects |
+|---|---:|---:|---:|
+| `viewer` | Yes | No (403) | No (403) |
+| `user` | Yes | Yes | No (403) |
+| `admin` | Yes | Yes | Yes |
+
+The same policy is enforced in the shared tool layer, so HTTP and STDIO cannot drift into different role semantics.
+
 ## Security boundary and known limitations
 
 - HTTP binds to loopback only; remote host binding fails closed.
