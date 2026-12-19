@@ -322,7 +322,7 @@ Worker PR #750 implements the first runtime slice of the tenant-level extension 
 - compare-and-swap policy versioning, append-only audit provenance, and monotonic tenant-action epochs;
 - atomic invalidation of active tenant policies on membership suspension or revocation.
 
-Exact Worker implementation head: `d86c2880b9a5138da4fdd93ccf29e3c1198cad11`; Connector CI run `50409502214` passed 200/200 tests across 27 files, npm audit 0 vulnerabilities, syntax and Wrangler checks.
+Latest Worker implementation/refactor head: `f37fc87157a74165b4263207e29e64460357b3fb`; Connector CI run `50414802807` passed 200/200 tests across 27 files, npm audit 0 vulnerabilities, syntax and Wrangler validation/dry-run checks. Staging post-deploy smoke was skipped. SonarQube re-analysis after fixture deduplication reported Quality Gate PASSED.
 
 This does **not** establish a cryptographically authenticated Backend decision. Directory `decisionId` remains a trace identifier; Backend MUST NOT treat the internal decision object as a signed receipt. Worker PR #750 remains Draft and stacked on PR #744. No Actor tenant route is enabled.
 
@@ -343,4 +343,4 @@ The contract is design-only. No private key, signer, JWKS endpoint, challenge st
 
 ## 19. Current security scan disposition
 
-Worker PR #750 full-history run `50409502178` completed with failure: 10,351 commits scanned and 17 historical `generic-api-key` baseline matches. The PR-diff scan found no new matches, and the merge-resolution scanner completed with 242 merge commits covered, 241 eligible, zero unsupported, and zero unscanned. The 17 finding identities (commit + path + rule) exactly match the 17 findings in earlier Worker PR #744 full-history run `50385479004`, whose exact contexts were manually reviewed and classified as prose, public hashes, rule fingerprints/regex or deterministic test fixtures; that review identified no production credential. The full-history baseline is nevertheless **not clean** under the current clean-baseline gate. Do not describe this scan as passed.
+Worker PR #750 latest full-history run `50414802810` completed with failure: 10,723 commits scanned and 17 historical `generic-api-key` baseline matches. The PR-diff scan found no new matches, and merge-resolution coverage completed for 242/242 eligible merges, zero unsupported and zero unscanned. The 17 finding identities (commit + path + rule) exactly match the immediately preceding PR #750 run `50409502178`; no new or changed finding coordinates appeared. Earlier manual review of the same 17 contexts classified them as prose, public hashes, rule fingerprints/regex or deterministic test fixtures and identified no production credential. The full-history baseline is nevertheless **not clean** under the current clean-baseline gate. Do not describe this scan as passed.
