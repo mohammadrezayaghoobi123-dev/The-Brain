@@ -10,7 +10,11 @@ const SQLITE_PATH = process.env.SQLITE_PATH ?? "./data/brain.sqlite";
 const db = openDb(SQLITE_PATH);
 let context: RequestContext;
 try {
-  context = resolveStdioContext(db, process.env);
+  context = resolveStdioContext(db, {
+    BRAIN_STDIO_ENABLED: process.env.BRAIN_STDIO_ENABLED,
+    BRAIN_STDIO_USER_ID: process.env.BRAIN_STDIO_USER_ID,
+    BRAIN_STDIO_PROJECT_ID: process.env.BRAIN_STDIO_PROJECT_ID
+  });
 } catch (error) {
   console.error("[the-brain] STDIO startup refused:", error instanceof Error ? error.message : "invalid configuration");
   db.close();
