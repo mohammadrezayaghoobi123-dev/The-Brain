@@ -1,11 +1,47 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
-import { verifyAccessToken, resolveRequestContext } from "../dist/auth.js";
+import express from "express";
+import { verifyAccessToken, resolveRequestContext, createAuthMiddleware } from "../dist/auth.js";
 
 const secret = "0123456789abcdef0123456789abcdef";
 const config = { secret, issuer: "https://issuer.example", audience: "the-brain-api", maxTokenLifetimeSeconds: 900 };
 const now = 1_800_000_000;
+
+
+function testDb() {
+  const users = new Map([["user-a", { id: "user-a", orgId: "org-a", role: "user" }]]);
+  const projects = new Map([
+    ["project-a", { id: "project-a", orgId: "org-a" }],
+    ["project-b", { id: "project-b", orgId: "org-b" }]
+  ]);
+  return {
+    prepare(sql) {
+      return {
+        get(id) {
+          if (sql === "SELECT id, orgId, role FROM users WHERE id = ?") return users.get(id);
+          if (sql === "SELECT id, orgId FROM projects WHERE id = ?") return projects.get(id);
+          throw new Error("Unexpected SQL in auth test: " + sql);
+        }
+      };
+    }
+  };
+}
+
+async function withAuthServer(handler, callback) {
+  const app = express();
+  app.use("/api", createAuthMiddleware(testDb(), config));
+  app.get("/api/context", handler);
+  app.use((err, _req, res, _next) => res.status(err.status ?? 500).json({ error: err.message }));
+  const server = app.listen(0, "127.0.0.1");
+  await new Promise((resolve) => server.once("listening", resolve));
+  try {
+    const address = server.address();
+    await callback("http://127.0.0.1:" + address.port + "/api/context");
+  } finally {
+    await new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+  }
+}
 
 function token(claimOverrides = {}, header = { alg: "HS256", typ: "JWT" }) {
   const encode = (value) => Buffer.from(JSON.stringify(value)).toString("base64url");
@@ -44,26 +80,33 @@ test("rejects malformed signatures and weak or incomplete server configuration",
 });
 
 test("derives role and organization from database records and blocks cross-organization projects", () => {
-  const users = new Map([["user-a", { id: "user-a", orgId: "org-a", role: "user" }]]);
-  const projects = new Map([
-    ["project-a", { id: "project-a", orgId: "org-a" }],
-    ["project-b", { id: "project-b", orgId: "org-b" }]
-  ]);
-  const db = {
-    prepare(sql) {
-      return {
-        get(id) {
-          if (sql === "SELECT id, orgId, role FROM users WHERE id = ?") return users.get(id);
-          if (sql === "SELECT id, orgId FROM projects WHERE id = ?") return projects.get(id);
-          throw new Error("Unexpected SQL in auth test: " + sql);
-        }
-      };
-    }
-  };
-
   const claims = verifyAccessToken(token({ role: "admin", orgId: "org-b" }), config, now);
-  const context = resolveRequestContext(db, claims);
+  const context = resolveRequestContext(testDb(), claims);
   assert.deepEqual(context, { orgId: "org-a", userId: "user-a", role: "user", projectId: "project-a" });
-  assert.throws(() => resolveRequestContext(db, { ...claims, project_id: "project-b" }), { status: 401 });
-  assert.throws(() => resolveRequestContext(db, { ...claims, sub: "missing-user" }), { status: 401 });
+  assert.throws(() => resolveRequestContext(testDb(), { ...claims, project_id: "project-b" }), { status: 401 });
+  assert.throws(() => resolveRequestContext(testDb(), { ...claims, sub: "missing-user" }), { status: 401 });
+});
+
+test("HTTP middleware rejects missing bearer tokens despite forged identity headers", async () => {
+  await withAuthServer((_req, res) => res.json(_req.brainContext), async (url) => {
+    const response = await fetch(url, { headers: { "x-org-id": "org-b", "x-user-id": "admin", "x-user-role": "admin" } });
+    assert.equal(response.status, 401);
+  });
+});
+
+test("HTTP middleware uses database authority and rejects a cross-organization project", async () => {
+  await withAuthServer((req, res) => res.json(req.brainContext), async (url) => {
+    const allowed = await fetch(url, {
+      headers: {
+        authorization: "Bearer " + token({ role: "admin", orgId: "org-b" }),
+        "x-org-id": "org-b",
+        "x-user-role": "admin"
+      }
+    });
+    assert.equal(allowed.status, 200);
+    assert.deepEqual(await allowed.json(), { orgId: "org-a", userId: "user-a", role: "user", projectId: "project-a" });
+
+    const denied = await fetch(url, { headers: { authorization: "Bearer " + token({ project_id: "project-b" }) } });
+    assert.equal(denied.status, 401);
+  });
 });
