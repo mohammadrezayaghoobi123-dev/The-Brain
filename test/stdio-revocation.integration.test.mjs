@@ -80,24 +80,41 @@ test("long-lived STDIO process revalidates membership after revocation", async (
 
   const adminDb = openDb(dbPath);
   try {
-    adminDb.prepare("UPDATE project_memberships SET status = 'revoked', revokedAt = datetime('now') WHERE userId = ? AND projectId = ?")
-      .run("user-test-admin", "project-test");
+    adminDb.prepare("UPDATE users SET role = 'user' WHERE id = ?").run("user-test-admin");
   } finally {
     adminDb.close();
   }
 
   child.stdin.write(JSON.stringify({
     jsonrpc: "2.0", id: 3, method: "tools/call",
+    params: { name: "project_create", arguments: { name: "after-role-downgrade-must-fail" } }
+  }) + "\n");
+  const roleDenied = await nextResponse();
+  assert.equal(roleDenied.id, 3);
+  assert.equal(roleDenied.error.code, -32000);
+  assert.match(roleDenied.error.message, /Admin required/);
+
+  const membershipDb = openDb(dbPath);
+  try {
+    membershipDb.prepare("UPDATE project_memberships SET status = 'revoked', revokedAt = datetime('now') WHERE userId = ? AND projectId = ?")
+      .run("user-test-admin", "project-test");
+  } finally {
+    membershipDb.close();
+  }
+
+  child.stdin.write(JSON.stringify({
+    jsonrpc: "2.0", id: 4, method: "tools/call",
     params: { name: "memory_store", arguments: { type: "note", content: "after revocation must fail" } }
   }) + "\n");
   const denied = await nextResponse();
-  assert.equal(denied.id, 3);
+  assert.equal(denied.id, 4);
   assert.equal(denied.error.code, -32000);
   assert.match(denied.error.message, /no active project membership/);
 
   const verifyDb = openDb(dbPath);
   try {
     assert.equal(verifyDb.prepare("SELECT COUNT(*) AS count FROM memories").get().count, 1);
+    assert.equal(verifyDb.prepare("SELECT COUNT(*) AS count FROM projects").get().count, 1);
   } finally {
     verifyDb.close();
   }
