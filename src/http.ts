@@ -14,11 +14,13 @@ const SQLITE_PATH = process.env.SQLITE_PATH ?? "./data/brain.sqlite";
 const JWT_SECRET = process.env.JWT_SECRET ?? "";
 const JWT_ISSUER = process.env.JWT_ISSUER ?? "";
 const JWT_AUDIENCE = process.env.JWT_AUDIENCE ?? "";
+const JWT_MAX_TTL_SECONDS = Number(process.env.JWT_MAX_TTL_SECONDS ?? 900);
 const ALLOWED_HOSTS = new Set(["127.0.0.1", "::1", "localhost"]);
 
 if (!Number.isInteger(PORT) || PORT < 1 || PORT > 65535) throw new Error("BRAIN_PORT must be an integer from 1 to 65535");
 if (!ALLOWED_HOSTS.has(HOST)) throw new Error("BRAIN_HOST must be loopback (127.0.0.1, ::1, or localhost)");
-if (Buffer.byteLength(JWT_SECRET, "utf8") < 32 || !JWT_ISSUER || !JWT_AUDIENCE) {
+if (Buffer.byteLength(JWT_SECRET, "utf8") < 32 || !JWT_ISSUER || !JWT_AUDIENCE ||
+    !Number.isInteger(JWT_MAX_TTL_SECONDS) || JWT_MAX_TTL_SECONDS < 60 || JWT_MAX_TTL_SECONDS > 3600) {
   throw new Error("HTTP API requires JWT_SECRET (32+ bytes), JWT_ISSUER, and JWT_AUDIENCE");
 }
 
@@ -52,7 +54,8 @@ app.get("/health", (_req, res) => {
 app.use("/api", createAuthMiddleware(db, {
   secret: JWT_SECRET,
   issuer: JWT_ISSUER,
-  audience: JWT_AUDIENCE
+  audience: JWT_AUDIENCE,
+  maxTokenLifetimeSeconds: JWT_MAX_TTL_SECONDS
 }));
 
 app.get("/api/projects", (req, res) => {
