@@ -4,10 +4,11 @@ import * as readline from "node:readline";
 import { openDb } from "./db.js";
 import { createTools } from "./tools.js";
 import { resolveStdioContext } from "./stdio-auth.js";
+import type { RequestContext } from "./context.js";
 
 const SQLITE_PATH = process.env.SQLITE_PATH ?? "./data/brain.sqlite";
 const db = openDb(SQLITE_PATH);
-let context;
+let context: RequestContext;
 try {
   context = resolveStdioContext(db, process.env);
 } catch (error) {
@@ -38,8 +39,8 @@ function handleRequest(request: McpRequest): McpResponse {
       case "tools/list":
         return { jsonrpc: "2.0", id, result: { tools: TOOL_DEFINITIONS } };
       case "tools/call": {
-        const toolName = params?.name;
-        const toolArgs = params?.arguments ?? {};
+        const toolName = (params as any)?.name;
+        const toolArgs = (params as any)?.arguments ?? {};
         let result: unknown;
         switch (toolName) {
           case "memory_store": result = tools.memory_store(context, toolArgs); break;
