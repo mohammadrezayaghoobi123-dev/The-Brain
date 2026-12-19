@@ -11,6 +11,7 @@ const now = 1_800_000_000;
 
 function testDb() {
   const users = new Map([["user-a", { id: "user-a", orgId: "org-a", role: "user" }]]);
+  const memberships = new Map([["user-a:project-a", { status: "active" }]]);
   const projects = new Map([
     ["project-a", { id: "project-a", orgId: "org-a" }],
     ["project-b", { id: "project-b", orgId: "org-b" }]
@@ -18,9 +19,10 @@ function testDb() {
   return {
     prepare(sql) {
       return {
-        get(id) {
-          if (sql === "SELECT id, orgId, role FROM users WHERE id = ?") return users.get(id);
-          if (sql === "SELECT id, orgId FROM projects WHERE id = ?") return projects.get(id);
+        get(...args) {
+          if (sql === "SELECT id, orgId, role FROM users WHERE id = ?") return users.get(args[0]);
+          if (sql === "SELECT id, orgId FROM projects WHERE id = ?") return projects.get(args[0]);
+          if (sql.includes("FROM project_memberships")) return memberships.get(args[0] + ":" + args[1]);
           throw new Error("Unexpected SQL in auth test: " + sql);
         }
       };
@@ -90,6 +92,7 @@ test("derives role and organization from database records and blocks cross-organ
   assert.deepEqual(context, { orgId: "org-a", userId: "user-a", role: "user", projectId: "project-a" });
   assert.throws(() => resolveRequestContext(testDb(), { ...claims, project_id: "project-b" }), { status: 401 });
   assert.throws(() => resolveRequestContext(testDb(), { ...claims, sub: "missing-user" }), { status: 401 });
+  assert.throws(() => resolveRequestContext(testDb(), { ...claims, project_id: "project-unassigned" }), { status: 401 });
 });
 
 test("HTTP middleware rejects missing bearer tokens despite forged identity headers", async () => {

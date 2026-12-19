@@ -25,6 +25,10 @@ export function resolveStdioContext(db: DB, env: StdioEnvironment): RequestConte
   const project = db.prepare("SELECT id, orgId FROM projects WHERE id = ?").get(projectId) as
     { id: string; orgId: string } | undefined;
   if (!project || project.orgId !== user.orgId) throw new Error("Configured STDIO project is not in the user's organization");
+  const membership = db.prepare(
+    "SELECT status FROM project_memberships WHERE userId = ? AND projectId = ? AND orgId = ?"
+  ).get(user.id, project.id, user.orgId) as { status: string } | undefined;
+  if (!membership || membership.status !== "active") throw new Error("Configured STDIO identity has no active project membership");
 
   return { orgId: user.orgId, userId: user.id, role: user.role, projectId: project.id };
 }

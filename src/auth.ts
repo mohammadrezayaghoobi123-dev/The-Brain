@@ -84,6 +84,10 @@ export function resolveRequestContext(db: DB, claims: JwtClaims): RequestContext
   const project = db.prepare("SELECT id, orgId FROM projects WHERE id = ?").get(claims.project_id) as
     { id: string; orgId: string } | undefined;
   if (!project || project.orgId !== user.orgId) throw unauthorized();
+  const membership = db.prepare(
+    "SELECT status FROM project_memberships WHERE userId = ? AND projectId = ? AND orgId = ?"
+  ).get(user.id, project.id, user.orgId) as { status: string } | undefined;
+  if (!membership || membership.status !== "active") throw unauthorized();
 
   return {
     orgId: user.orgId,

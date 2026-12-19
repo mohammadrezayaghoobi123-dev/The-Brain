@@ -37,6 +37,8 @@ async function withHttpApp(run) {
   db.prepare("INSERT INTO orgs (id, name) VALUES (?, ?)").run("org-b", "Organization B");
   db.prepare("INSERT INTO users (id, orgId, email, role) VALUES (?, ?, ?, ?)").run("user-regular", "org-b", "regular@example.test", "user");
   db.prepare("INSERT INTO projects (id, orgId, name) VALUES (?, ?, ?)").run("project-b", "org-b", "Project B");
+  db.prepare("INSERT INTO users (id, orgId, email, role) VALUES (?, ?, ?, ?)").run("user-member", "org-b", "member@example.test", "user");
+  db.prepare("INSERT INTO project_memberships (userId, projectId, orgId, status) VALUES (?, ?, ?, 'active')").run("user-member", "project-b", "org-b");
   db.prepare("INSERT INTO projects (id, orgId, name) VALUES (?, ?, ?)").run("project-c", "org-001", "Other Organization Project");
 
   const app = createHttpApp(db, {
@@ -107,6 +109,10 @@ test("real HTTP routes use database role and tenant authority, not JWT claims or
     });
     assert.equal(escalation.status, 403);
 
+    const unassigned = await fetch(base + "/api/memory/recent", { headers: { authorization: "Bearer " + makeToken({ sub: "user-regular" }) } });
+    assert.equal(unassigned.status, 401);
+    const assigned = await fetch(base + "/api/memory/recent", { headers: { authorization: "Bearer " + makeToken({ sub: "user-member" }) } });
+    assert.equal(assigned.status, 200);
     const crossOrg = await fetch(base + "/api/memory/recent", {
       headers: { authorization: "Bearer " + makeToken({ project_id: "project-c" }) }
     });

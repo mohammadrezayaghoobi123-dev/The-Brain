@@ -70,6 +70,18 @@ function migrate(db: DB) {
       FOREIGN KEY(userId) REFERENCES users(id)
     );
 
+    CREATE TABLE IF NOT EXISTS project_memberships (
+      userId TEXT NOT NULL, projectId TEXT NOT NULL, orgId TEXT NOT NULL,
+      status TEXT NOT NULL CHECK(status IN ('active', 'revoked')),
+      createdAt TEXT NOT NULL DEFAULT (datetime('now')), revokedAt TEXT,
+      PRIMARY KEY(userId, projectId),
+      FOREIGN KEY(userId) REFERENCES users(id),
+      FOREIGN KEY(projectId) REFERENCES projects(id),
+      FOREIGN KEY(orgId) REFERENCES orgs(id),
+      CHECK((status = 'active' AND revokedAt IS NULL) OR (status = 'revoked' AND revokedAt IS NOT NULL))
+    );
+    CREATE INDEX IF NOT EXISTS idx_project_memberships_active_user
+      ON project_memberships(userId, projectId, orgId) WHERE status = 'active';
     CREATE INDEX IF NOT EXISTS idx_memories_org_project_created ON memories(orgId, projectId, createdAt);
     CREATE INDEX IF NOT EXISTS idx_audit_org_project_created ON audit(orgId, projectId, createdAt);
 

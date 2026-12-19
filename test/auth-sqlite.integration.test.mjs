@@ -14,9 +14,11 @@ function withDatabase(run) {
     db.prepare("INSERT INTO orgs (id, name) VALUES (?, ?)").run("org-001", "Test Organization A");
     db.prepare("INSERT INTO users (id, orgId, email, role) VALUES (?, ?, ?, ?)").run("user-admin-001", "org-001", "admin@example.test", "admin");
     db.prepare("INSERT INTO projects (id, orgId, name) VALUES (?, ?, ?)").run("proj-001", "org-001", "Project A");
+    db.prepare("INSERT INTO project_memberships (userId, projectId, orgId, status) VALUES (?, ?, ?, 'active')").run("user-admin-001", "proj-001", "org-001");
     db.prepare("INSERT INTO orgs (id, name) VALUES (?, ?)").run("org-b", "Organization B");
     db.prepare("INSERT INTO users (id, orgId, email, role) VALUES (?, ?, ?, ?)").run("user-b", "org-b", "user-b@example.test", "viewer");
     db.prepare("INSERT INTO projects (id, orgId, name) VALUES (?, ?, ?)").run("project-b", "org-b", "Project B");
+    db.prepare("INSERT INTO project_memberships (userId, projectId, orgId, status) VALUES (?, ?, ?, 'active')").run("user-b", "project-b", "org-b");
     db.prepare("INSERT INTO users (id, orgId, email, role) VALUES (?, ?, ?, ?)").run("user-unknown-role", "org-b", "unknown@example.test", "superadmin");
     return run(db);
   } finally {

@@ -6,8 +6,12 @@ import type { RequestContext } from "./context.js";
 
 export function createTools(db: DB) {
   const project_list = (ctx: RequestContext) => {
-    return db.prepare(`SELECT id, name, createdAt FROM projects WHERE orgId = ? ORDER BY createdAt DESC`)
-      .all(ctx.orgId);
+    return db.prepare(`
+      SELECT p.id, p.name, p.createdAt FROM projects p
+      JOIN project_memberships pm ON pm.projectId = p.id AND pm.orgId = p.orgId
+        AND pm.userId = ? AND pm.status = 'active'
+      WHERE p.orgId = ? ORDER BY p.createdAt DESC
+    `).all(ctx.userId, ctx.orgId);
   };
 
   const project_create = (ctx: RequestContext, input: unknown) => {
@@ -18,8 +22,13 @@ export function createTools(db: DB) {
     });
     const { name, description } = schema.parse(input);
     const id = randomUUID();
-    db.prepare(`INSERT INTO projects (id, orgId, name, description) VALUES (?, ?, ?, ?)`)
-      .run(id, ctx.orgId, name, description ?? null);
+    const createProject = db.transaction(() => {
+      db.prepare(`INSERT INTO projects (id, orgId, name, description) VALUES (?, ?, ?, ?)`)
+        .run(id, ctx.orgId, name, description ?? null);
+      db.prepare(`INSERT INTO project_memberships (userId, projectId, orgId, status) VALUES (?, ?, ?, 'active')`)
+        .run(ctx.userId, id, ctx.orgId);
+    });
+    createProject();
     return { id, name };
   };
 

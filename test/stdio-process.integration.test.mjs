@@ -19,6 +19,7 @@ function provisionLocalFixture(dbPath) {
     db.prepare("INSERT INTO orgs (id, name) VALUES (?, ?)").run("org-test", "STDIO Test Organization");
     db.prepare("INSERT INTO users (id, orgId, email, role) VALUES (?, ?, ?, ?)").run("user-test-admin", "org-test", "stdio-admin@example.test", "admin");
     db.prepare("INSERT INTO projects (id, orgId, name) VALUES (?, ?, ?)").run("project-test", "org-test", "STDIO Test Project");
+    db.prepare("INSERT INTO project_memberships (userId, projectId, orgId, status) VALUES (?, ?, ?, 'active')").run("user-test-admin", "project-test", "org-test");
   } finally {
     db.close();
   }
