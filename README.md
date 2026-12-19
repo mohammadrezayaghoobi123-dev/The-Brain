@@ -55,6 +55,38 @@ The STDIO process is a separate local integration path and is disabled by defaul
 BRAIN_STDIO_ENABLED=true BRAIN_STDIO_USER_ID=user-admin-001 BRAIN_STDIO_PROJECT_ID=proj-001 npm run start:stdio
 ```
 
+### Configure a local MCP client
+
+For Claude Desktop or another MCP client, configure the STDIO process with explicit local identity:
+
+```json
+{
+  "mcpServers": {
+    "the-brain": {
+      "command": "node",
+      "args": ["/absolute/path/to/The-Brain/dist/mcp-stdio.js"],
+      "env": {
+        "SQLITE_PATH": "/absolute/path/to/The-Brain/data/brain.sqlite",
+        "BRAIN_STDIO_ENABLED": "true",
+        "BRAIN_STDIO_USER_ID": "user-admin-001",
+        "BRAIN_STDIO_PROJECT_ID": "proj-001"
+      }
+    }
+  }
+}
+```
+
+The example user/project IDs are created only when the SQLite database is first initialized and the organizations table is empty. For an existing database, use an existing user and a project belonging to that user's organization. Do not copy this example into a shared or remote MCP gateway.
+
+On Windows PowerShell, start the local process with:
+
+```powershell
+$env:BRAIN_STDIO_ENABLED = "true"
+$env:BRAIN_STDIO_USER_ID = "user-admin-001"
+$env:BRAIN_STDIO_PROJECT_ID = "proj-001"
+npm run start:stdio
+```
+
 ## Environment
 
 See `.env.example`. Never commit production secrets or real user data.
