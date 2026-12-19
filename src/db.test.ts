@@ -37,7 +37,7 @@ test("fresh database receives versioned additive schema without implicit tenant 
   withTempDb((file) => {
     const db = openDb(file);
     try {
-      assert.equal(db.pragma("user_version", { simple: true }), 3);
+      assert.equal(db.pragma("user_version", { simple: true }), 4);
       assert.equal(db.pragma("foreign_keys", { simple: true }), 1);
       const columns = db.prepare("PRAGMA table_info(memories)").all() as Array<{ name: string }>;
       const names = new Set(columns.map((column) => column.name));
@@ -57,7 +57,7 @@ test("unversioned legacy database upgrades without losing existing rows", () => 
     createLegacyDatabase(file);
     const db = openDb(file);
     try {
-      assert.equal(db.pragma("user_version", { simple: true }), 3);
+      assert.equal(db.pragma("user_version", { simple: true }), 4);
       const row = db.prepare("SELECT id, content, tags, summary, sourceJson FROM memories WHERE id='memory-a'").get() as {
         id: string; content: string; tags: string; summary: string | null; sourceJson: string | null;
       };
@@ -81,7 +81,7 @@ test("migration is idempotent across repeated opens", () => {
     first.close();
     const second = openDb(file);
     try {
-      assert.equal(second.pragma("user_version", { simple: true }), 3);
+      assert.equal(second.pragma("user_version", { simple: true }), 4);
       assert.equal((second.prepare("SELECT COUNT(*) AS count FROM idempotency_records").get() as { count: number }).count, 0);
     } finally {
       second.close();
@@ -246,6 +246,7 @@ test("audit schema blocks replacement from SQLite connections with default trigg
 
     const externalDb = new Database(file);
     try {
+      assert.equal(externalDb.pragma("user_version", { simple: true }), 4);
       assert.equal(externalDb.pragma("recursive_triggers", { simple: true }), 0);
       assert.throws(() => externalDb.prepare(
         "INSERT OR REPLACE INTO audit (id,orgId,projectId,userId,action,metaJson) VALUES (?,?,?,?,?,?)",

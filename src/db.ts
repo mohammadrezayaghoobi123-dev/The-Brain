@@ -4,7 +4,7 @@ import path from "node:path";
 
 export type DB = Database.Database;
 
-const CURRENT_SCHEMA_VERSION = 3;
+const CURRENT_SCHEMA_VERSION = 4;
 
 const LEGACY_REQUIRED_COLUMNS: Record<string, string[]> = {
   orgs: ["id", "name", "createdAt"],
@@ -307,6 +307,22 @@ function migrateToVersionThree(db: DB): void {
   transaction.immediate();
 }
 
+function migrateToVersionFour(db: DB): void {
+  const transaction = db.transaction(() => {
+    // REPLACE may delete a conflicting row without firing DELETE triggers
+    // when recursive_triggers is disabled on another SQLite connection.
+    // Reject duplicate audit IDs before SQLite applies conflict resolution.
+    db.exec(`
+      CREATE TRIGGER IF NOT EXISTS audit_append_only_insert
+      BEFORE INSERT ON audit
+      WHEN EXISTS (SELECT 1 FROM audit WHERE id = NEW.id)
+      BEGIN SELECT RAISE(ABORT, 'audit is append-only'); END;
+    `);
+    db.pragma("user_version = 4");
+  });
+  transaction.immediate();
+}
+
 function migrate(db: DB): void {
   let version = Number(db.pragma("user_version", { simple: true }) ?? 0);
   if (!Number.isInteger(version) || version < 0 || version > CURRENT_SCHEMA_VERSION) {
@@ -324,6 +340,10 @@ function migrate(db: DB): void {
   if (version === 2) {
     migrateToVersionThree(db);
     version = 3;
+  }
+  if (version === 3) {
+    migrateToVersionFour(db);
+    version = 4;
   }
   if (version !== CURRENT_SCHEMA_VERSION) {
     throw new Error(`Database migration did not reach schema version ${CURRENT_SCHEMA_VERSION}`);
