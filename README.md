@@ -49,15 +49,17 @@ There is no token-issuance endpoint in this repository. Tokens must be issued by
 
 ## MCP STDIO local mode
 
-The STDIO process is a separate local integration path and is disabled by default. To enable it for a trusted local client, set `BRAIN_STDIO_ENABLED=true`, `BRAIN_STDIO_USER_ID`, and `BRAIN_STDIO_PROJECT_ID`. The user role and organization are resolved from SQLite; environment-supplied role/org values are ignored. The configured project must belong to that user's organization. Do not expose STDIO through a network bridge or shared multi-user service. The HTTP JWT controls do not authenticate STDIO clients.
+The STDIO process is a separate local integration path and is disabled by default. To enable it for a trusted local client, set `BRAIN_STDIO_ENABLED=true`, `BRAIN_STDIO_USER_ID`, and `BRAIN_STDIO_PROJECT_ID`. These IDs must already exist in the SQLite database and the project must belong to the selected user's organization. The user role and organization are resolved from SQLite; environment-supplied role/org values are ignored. Do not expose STDIO through a network bridge or shared multi-user service. The HTTP JWT controls do not authenticate STDIO clients.
+
+The database initializer creates schema only. It does **not** create a default organization, user, or administrator. Provisioning identities is a separate trusted operational responsibility; no bootstrap/provisioning endpoint is implemented here.
 
 ```bash
-BRAIN_STDIO_ENABLED=true BRAIN_STDIO_USER_ID=user-admin-001 BRAIN_STDIO_PROJECT_ID=proj-001 npm run start:stdio
+BRAIN_STDIO_ENABLED=true BRAIN_STDIO_USER_ID=<existing-user-id> BRAIN_STDIO_PROJECT_ID=<existing-project-id> npm run start:stdio
 ```
 
 ### Configure a local MCP client
 
-For Claude Desktop or another MCP client, configure the STDIO process with explicit local identity:
+For Claude Desktop or another MCP client, configure the STDIO process with an existing local identity:
 
 ```json
 {
@@ -68,22 +70,22 @@ For Claude Desktop or another MCP client, configure the STDIO process with expli
       "env": {
         "SQLITE_PATH": "/absolute/path/to/The-Brain/data/brain.sqlite",
         "BRAIN_STDIO_ENABLED": "true",
-        "BRAIN_STDIO_USER_ID": "user-admin-001",
-        "BRAIN_STDIO_PROJECT_ID": "proj-001"
+        "BRAIN_STDIO_USER_ID": "<existing-user-id>",
+        "BRAIN_STDIO_PROJECT_ID": "<existing-project-id>"
       }
     }
   }
 }
 ```
 
-The example user/project IDs are created only when the SQLite database is first initialized and the organizations table is empty. For an existing database, use an existing user and a project belonging to that user's organization. Do not copy this example into a shared or remote MCP gateway.
+Replace both placeholders with records that have already been provisioned through a trusted process. A fresh database contains no users or projects, and STDIO startup will fail closed until valid records exist. Do not copy this example into a shared or remote MCP gateway.
 
 On Windows PowerShell, start the local process with:
 
 ```powershell
 $env:BRAIN_STDIO_ENABLED = "true"
-$env:BRAIN_STDIO_USER_ID = "user-admin-001"
-$env:BRAIN_STDIO_PROJECT_ID = "proj-001"
+$env:BRAIN_STDIO_USER_ID = "<existing-user-id>"
+$env:BRAIN_STDIO_PROJECT_ID = "<existing-project-id>"
 npm run start:stdio
 ```
 
@@ -116,6 +118,7 @@ The same policy is enforced in the shared tool layer, so HTTP and STDIO cannot d
 - HTTP binds to loopback only; remote host binding fails closed.
 - CORS uses exact origin matching and never enables credentials.
 - The service verifies JWT signature, issuer, audience, expiry, not-before, and issued-at bounds.
-- User role and organization are database-derived; project membership is enforced by organization equality.
-- This repository does not implement token issuance, key rotation/JWKS, per-project membership beyond organization membership, TLS termination, or remote deployment.
-- SQLite bootstrap seeds a local admin account only when the organizations table is empty. The HTTP API still requires a trusted token and resolves its user/project against the database.
+- User role and organization are database-derived; project ownership is currently enforced by organization equality.
+- SQLite foreign-key enforcement is explicitly enabled on every application connection; orphan memory/audit/user/project references are rejected.
+- Database initialization creates schema only; no default admin or tenant is seeded.
+- This repository does not implement trusted token issuance, key rotation/JWKS, per-project membership beyond organization ownership, TLS termination, or remote deployment.
