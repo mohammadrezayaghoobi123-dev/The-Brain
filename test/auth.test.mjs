@@ -4,7 +4,7 @@ import { createHmac } from "node:crypto";
 import { verifyAccessToken, resolveRequestContext } from "../dist/auth.js";
 
 const secret = "0123456789abcdef0123456789abcdef";
-const config = { secret, issuer: "https://issuer.example", audience: "the-brain-api" };
+const config = { secret, issuer: "https://issuer.example", audience: "the-brain-api", maxTokenLifetimeSeconds: 900 };
 const now = 1_800_000_000;
 
 function token(claimOverrides = {}, header = { alg: "HS256", typ: "JWT" }) {
@@ -31,6 +31,9 @@ test("rejects expired, wrong issuer, wrong audience, and unsupported algorithms"
   assert.throws(() => verifyAccessToken(token({}, { alg: "none", typ: "JWT" }), config, now), { status: 401 });
   assert.throws(() => verifyAccessToken(token({ nbf: now + 1 }), config, now), { status: 401 });
   assert.throws(() => verifyAccessToken(token({ iat: now + 61 }), config, now), { status: 401 });
+  assert.throws(() => verifyAccessToken(token({ iat: undefined }), config, now), { status: 401 });
+  assert.throws(() => verifyAccessToken(token({ exp: now + 901 }), config, now), { status: 401 });
+  assert.throws(() => verifyAccessToken(token({ nbf: now + 120 }), config, now), { status: 401 });
 });
 
 test("rejects malformed signatures and weak or incomplete server configuration", () => {
