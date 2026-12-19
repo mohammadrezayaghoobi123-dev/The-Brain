@@ -71,6 +71,46 @@ function migrate(db: DB) {
 
     CREATE INDEX IF NOT EXISTS idx_memories_org_project_created ON memories(orgId, projectId, createdAt);
     CREATE INDEX IF NOT EXISTS idx_audit_org_project_created ON audit(orgId, projectId, createdAt);
+
+    CREATE TRIGGER IF NOT EXISTS trg_memories_tenant_guard_insert
+    BEFORE INSERT ON memories
+    WHEN NOT EXISTS (
+      SELECT 1 FROM users u JOIN projects p ON p.id = NEW.projectId
+      WHERE u.id = NEW.userId AND u.orgId = NEW.orgId AND p.orgId = NEW.orgId
+    )
+    BEGIN
+      SELECT RAISE(ABORT, 'memory tenant ownership mismatch');
+    END;
+
+    CREATE TRIGGER IF NOT EXISTS trg_memories_tenant_guard_update
+    BEFORE UPDATE OF orgId, projectId, userId ON memories
+    WHEN NOT EXISTS (
+      SELECT 1 FROM users u JOIN projects p ON p.id = NEW.projectId
+      WHERE u.id = NEW.userId AND u.orgId = NEW.orgId AND p.orgId = NEW.orgId
+    )
+    BEGIN
+      SELECT RAISE(ABORT, 'memory tenant ownership mismatch');
+    END;
+
+    CREATE TRIGGER IF NOT EXISTS trg_audit_tenant_guard_insert
+    BEFORE INSERT ON audit
+    WHEN NOT EXISTS (
+      SELECT 1 FROM users u JOIN projects p ON p.id = NEW.projectId
+      WHERE u.id = NEW.userId AND u.orgId = NEW.orgId AND p.orgId = NEW.orgId
+    )
+    BEGIN
+      SELECT RAISE(ABORT, 'audit tenant ownership mismatch');
+    END;
+
+    CREATE TRIGGER IF NOT EXISTS trg_audit_tenant_guard_update
+    BEFORE UPDATE OF orgId, projectId, userId ON audit
+    WHEN NOT EXISTS (
+      SELECT 1 FROM users u JOIN projects p ON p.id = NEW.projectId
+      WHERE u.id = NEW.userId AND u.orgId = NEW.orgId AND p.orgId = NEW.orgId
+    )
+    BEGIN
+      SELECT RAISE(ABORT, 'audit tenant ownership mismatch');
+    END;
   `);
 
   // Intentionally do not seed an organization or administrator here.
