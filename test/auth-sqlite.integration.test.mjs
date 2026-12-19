@@ -11,6 +11,9 @@ function withDatabase(run) {
   const directory = mkdtempSync(join(tmpdir(), "the-brain-auth-"));
   const db = openDb(join(directory, "test.sqlite"));
   try {
+    db.prepare("INSERT INTO orgs (id, name) VALUES (?, ?)").run("org-001", "Test Organization A");
+    db.prepare("INSERT INTO users (id, orgId, email, role) VALUES (?, ?, ?, ?)").run("user-admin-001", "org-001", "admin@example.test", "admin");
+    db.prepare("INSERT INTO projects (id, orgId, name) VALUES (?, ?, ?)").run("proj-001", "org-001", "Project A");
     db.prepare("INSERT INTO orgs (id, name) VALUES (?, ?)").run("org-b", "Organization B");
     db.prepare("INSERT INTO users (id, orgId, email, role) VALUES (?, ?, ?, ?)").run("user-b", "org-b", "user-b@example.test", "viewer");
     db.prepare("INSERT INTO projects (id, orgId, name) VALUES (?, ?, ?)").run("project-b", "org-b", "Project B");
@@ -21,6 +24,20 @@ function withDatabase(run) {
     rmSync(directory, { recursive: true, force: true });
   }
 }
+
+test("empty database initialization never creates a default organization or administrator", () => {
+  const directory = mkdtempSync(join(tmpdir(), "the-brain-empty-db-"));
+  const db = openDb(join(directory, "empty.sqlite"));
+  try {
+    assert.equal(db.prepare("SELECT COUNT(*) AS count FROM orgs").get().count, 0);
+    assert.equal(db.prepare("SELECT COUNT(*) AS count FROM users").get().count, 0);
+    assert.equal(db.prepare("SELECT COUNT(*) AS count FROM projects").get().count, 0);
+    assert.equal(db.prepare("SELECT COUNT(*) AS count FROM users WHERE role = 'admin'").get().count, 0);
+  } finally {
+    db.close();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
 
 test("SQLite foreign key enforcement is enabled and rejects orphan tenant records", () => {
   withDatabase((db) => {
