@@ -23,10 +23,11 @@ The HTTP API is **not usable until JWT configuration is supplied**. Configure:
 - `JWT_SECRET`: at least 32 bytes of high-entropy secret material
 - `JWT_ISSUER`: exact trusted issuer claim
 - `JWT_AUDIENCE`: exact API audience claim
+- `JWT_MAX_TTL_SECONDS`: maximum access-token lifetime, 60–3600 seconds (default 900)
 - `BRAIN_HOST`: loopback only (`127.0.0.1`, `::1`, or `localhost`) in this release
 - `ALLOW_ORIGINS`: comma-separated exact browser origins; empty disables cross-origin browser access
 
-The API accepts only signed HS256 bearer tokens. Required claims are `sub` (user ID), `project_id` (project ID), `iss`, `aud`, and `exp`. Optional `iat` and `nbf` are validated when present. Role and organization are loaded from SQLite; they are never accepted from token claims or caller-controlled headers. The selected project must belong to the authenticated user's organization.
+The API accepts only signed HS256 bearer tokens. Required claims are `sub` (user ID), `project_id` (project ID), `iss`, `aud`, `iat`, and `exp`. Optional `nbf` is validated when present. Tokens without `iat`, with `exp` not later than `iat`, or exceeding the configured maximum lifetime are rejected. Role and organization are loaded from SQLite; they are never accepted from token claims or caller-controlled headers. The selected project must belong to the authenticated user's organization.
 
 There is no token-issuance endpoint in this repository. Tokens must be issued by a separately operated, trusted identity provider using the configured shared secret and claims contract. Do not expose this service remotely or place it behind an untrusted proxy. Remote/TLS deployment is intentionally unsupported by this patch.
 
