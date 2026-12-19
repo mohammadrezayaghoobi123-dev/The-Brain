@@ -82,6 +82,27 @@ function migrate(db: DB) {
     );
     CREATE INDEX IF NOT EXISTS idx_project_memberships_active_user
       ON project_memberships(userId, projectId, orgId) WHERE status = 'active';
+
+    CREATE TRIGGER IF NOT EXISTS trg_project_memberships_tenant_guard_insert
+    BEFORE INSERT ON project_memberships
+    WHEN NOT EXISTS (
+      SELECT 1 FROM users u JOIN projects p ON p.id = NEW.projectId
+      WHERE u.id = NEW.userId AND u.orgId = NEW.orgId AND p.orgId = NEW.orgId
+    )
+    BEGIN
+      SELECT RAISE(ABORT, 'project membership tenant ownership mismatch');
+    END;
+
+    CREATE TRIGGER IF NOT EXISTS trg_project_memberships_tenant_guard_update
+    BEFORE UPDATE OF userId, projectId, orgId ON project_memberships
+    WHEN NOT EXISTS (
+      SELECT 1 FROM users u JOIN projects p ON p.id = NEW.projectId
+      WHERE u.id = NEW.userId AND u.orgId = NEW.orgId AND p.orgId = NEW.orgId
+    )
+    BEGIN
+      SELECT RAISE(ABORT, 'project membership tenant ownership mismatch');
+    END;
+
     CREATE INDEX IF NOT EXISTS idx_memories_org_project_created ON memories(orgId, projectId, createdAt);
     CREATE INDEX IF NOT EXISTS idx_audit_org_project_created ON audit(orgId, projectId, createdAt);
 

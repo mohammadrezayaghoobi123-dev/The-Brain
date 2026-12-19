@@ -56,7 +56,7 @@ test("SQLite schema migration is repeatable and preserves provisioned data", () 
   try {
     assert.equal(db.prepare("SELECT COUNT(*) AS count FROM users WHERE id = ?").get("user-persist").count, 1);
     assert.equal(db.pragma("foreign_keys", { simple: true }), 1);
-    assert.equal(db.prepare("SELECT COUNT(*) AS count FROM sqlite_master WHERE type = 'trigger' AND name LIKE 'trg_%_tenant_guard_%'").get().count, 4);
+    assert.equal(db.prepare("SELECT COUNT(*) AS count FROM sqlite_master WHERE type = 'trigger' AND name LIKE 'trg_%_tenant_guard_%'").get().count, 6);
   } finally {
     db.close();
     rmSync(directory, { recursive: true, force: true });
@@ -74,6 +74,21 @@ test("SQLite foreign key enforcement is enabled and rejects orphan tenant record
     ).run("orphan-audit", "missing-org", "missing-project", "missing-user", "must.reject"));
     assert.equal(db.prepare("SELECT COUNT(*) AS count FROM memories").get().count, 0);
     assert.equal(db.prepare("SELECT COUNT(*) AS count FROM audit").get().count, 0);
+  });
+});
+
+test("SQLite tenant guards reject cross-organization membership ownership", () => {
+  withDatabase((db) => {
+    assert.throws(() => db.prepare(
+      "INSERT INTO project_memberships (userId, projectId, orgId, status) VALUES (?, ?, ?, 'active')"
+    ).run("user-admin-001", "project-b", "org-001"));
+    assert.throws(() => db.prepare(
+      "INSERT INTO project_memberships (userId, projectId, orgId, status) VALUES (?, ?, ?, 'active')"
+    ).run("user-b", "proj-001", "org-b"));
+    assert.throws(() => db.prepare(
+      "UPDATE project_memberships SET orgId = ? WHERE userId = ? AND projectId = ?"
+    ).run("org-b", "user-admin-001", "proj-001"));
+    assert.equal(db.prepare("SELECT COUNT(*) AS count FROM project_memberships").get().count, 2);
   });
 });
 

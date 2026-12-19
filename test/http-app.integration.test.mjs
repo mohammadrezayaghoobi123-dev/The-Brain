@@ -67,6 +67,8 @@ test("real HTTP app leaves health public but requires authentication on every te
     const protectedRoutes = [
       ["GET", "/api/projects"],
       ["POST", "/api/projects"],
+      ["POST", "/api/projects/members/grant"],
+      ["POST", "/api/projects/members/revoke"],
       ["POST", "/api/memory/store"],
       ["POST", "/api/memory/search"],
       ["GET", "/api/memory/recent"],
