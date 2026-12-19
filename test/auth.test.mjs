@@ -1,7 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
-import Database from "better-sqlite3";
 import { verifyAccessToken, resolveRequestContext } from "../dist/auth.js";
 
 const secret = "0123456789abcdef0123456789abcdef";
@@ -30,6 +29,8 @@ test("rejects expired, wrong issuer, wrong audience, and unsupported algorithms"
   assert.throws(() => verifyAccessToken(token({ iss: "https://attacker.example" }), config, now), { status: 401 });
   assert.throws(() => verifyAccessToken(token({ aud: "other-api" }), config, now), { status: 401 });
   assert.throws(() => verifyAccessToken(token({}, { alg: "none", typ: "JWT" }), config, now), { status: 401 });
+  assert.throws(() => verifyAccessToken(token({ nbf: now + 1 }), config, now), { status: 401 });
+  assert.throws(() => verifyAccessToken(token({ iat: now + 61 }), config, now), { status: 401 });
 });
 
 test("rejects malformed signatures and weak or incomplete server configuration", () => {
@@ -39,19 +40,27 @@ test("rejects malformed signatures and weak or incomplete server configuration",
   assert.throws(() => verifyAccessToken(token(), { ...config, secret: "short" }, now), /not configured safely/);
 });
 
-test("derives role and organization from the database and blocks cross-organization projects", () => {
-  const db = new Database(":memory:");
-  db.exec(`
-    CREATE TABLE users (id TEXT PRIMARY KEY, orgId TEXT NOT NULL, role TEXT NOT NULL);
-    CREATE TABLE projects (id TEXT PRIMARY KEY, orgId TEXT NOT NULL);
-    INSERT INTO users VALUES ('user-a', 'org-a', 'user');
-    INSERT INTO projects VALUES ('project-a', 'org-a');
-    INSERT INTO projects VALUES ('project-b', 'org-b');
-  `);
+test("derives role and organization from database records and blocks cross-organization projects", () => {
+  const users = new Map([["user-a", { id: "user-a", orgId: "org-a", role: "user" }]]);
+  const projects = new Map([
+    ["project-a", { id: "project-a", orgId: "org-a" }],
+    ["project-b", { id: "project-b", orgId: "org-b" }]
+  ]);
+  const db = {
+    prepare(sql) {
+      return {
+        get(id) {
+          if (sql === "SELECT id, orgId, role FROM users WHERE id = ?") return users.get(id);
+          if (sql === "SELECT id, orgId FROM projects WHERE id = ?") return projects.get(id);
+          throw new Error("Unexpected SQL in auth test: " + sql);
+        }
+      };
+    }
+  };
+
   const claims = verifyAccessToken(token({ role: "admin", orgId: "org-b" }), config, now);
   const context = resolveRequestContext(db, claims);
   assert.deepEqual(context, { orgId: "org-a", userId: "user-a", role: "user", projectId: "project-a" });
   assert.throws(() => resolveRequestContext(db, { ...claims, project_id: "project-b" }), { status: 401 });
   assert.throws(() => resolveRequestContext(db, { ...claims, sub: "missing-user" }), { status: 401 });
-  db.close();
 });
