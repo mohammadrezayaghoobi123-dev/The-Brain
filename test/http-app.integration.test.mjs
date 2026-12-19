@@ -93,7 +93,7 @@ test("real HTTP routes use database role and tenant authority, not JWT claims or
   await withHttpApp(async ({ base }) => {
     const read = await fetch(base + "/api/projects", {
       headers: {
-        authorization: "Bearer " + makeToken({ role: "admin", orgId: "org-001" }),
+        authorization: "Bearer " + makeToken({ sub: "user-member", role: "admin", orgId: "org-001" }),
         "x-user-role": "admin",
         "x-org-id": "org-001"
       }
@@ -104,7 +104,7 @@ test("real HTTP routes use database role and tenant authority, not JWT claims or
 
     const escalation = await fetch(base + "/api/projects", {
       method: "POST",
-      headers: { authorization: "Bearer " + makeToken({ role: "admin" }), "content-type": "application/json" },
+      headers: { authorization: "Bearer " + makeToken({ sub: "user-member", role: "admin" }), "content-type": "application/json" },
       body: JSON.stringify({ name: "must-not-be-created" })
     });
     assert.equal(escalation.status, 403);
