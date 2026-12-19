@@ -32,6 +32,86 @@ export function createTools(db: DB) {
     return { id, name };
   };
 
+  const project_member_grant = (ctx: RequestContext, input: unknown) => {
+    requireAdmin(ctx);
+    const schema = z.object({ userId: z.string().trim().min(1).max(128) }).strict();
+    const { userId } = schema.parse(input);
+    const grant = db.transaction(() => {
+      const target = db.prepare("SELECT id FROM users WHERE id = ? AND orgId = ?")
+        .get(userId, ctx.orgId) as { id: string } | undefined;
+      if (!target) {
+        const err: any = new Error("User not found in this organization");
+        err.status = 404;
+        throw err;
+      }
+      db.prepare(`
+        INSERT INTO project_memberships (userId, projectId, orgId, status, createdAt, revokedAt)
+        VALUES (?, ?, ?, 'active', datetime('now'), NULL)
+        ON CONFLICT(userId, projectId) DO UPDATE SET
+          orgId = excluded.orgId,
+          status = 'active',
+          createdAt = datetime('now'),
+          revokedAt = NULL
+      `).run(userId, ctx.projectId, ctx.orgId);
+      const auditId = randomUUID();
+      db.prepare(`
+        INSERT INTO audit (id, orgId, projectId, userId, action, metaJson)
+        VALUES (?, ?, ?, ?, 'project.membership.granted', ?)
+      `).run(auditId, ctx.orgId, ctx.projectId, ctx.userId,
+        JSON.stringify({ targetUserId: userId, actorUserId: ctx.userId }));
+      return { projectId: ctx.projectId, userId, status: "active", auditId };
+    });
+    return grant();
+  };
+
+  const project_member_revoke = (ctx: RequestContext, input: unknown) => {
+    requireAdmin(ctx);
+    const schema = z.object({ userId: z.string().trim().min(1).max(128) }).strict();
+    const { userId } = schema.parse(input);
+    const revoke = db.transaction(() => {
+      const target = db.prepare("SELECT id, role FROM users WHERE id = ? AND orgId = ?")
+        .get(userId, ctx.orgId) as { id: string; role: string } | undefined;
+      if (!target) {
+        const err: any = new Error("User not found in this organization");
+        err.status = 404;
+        throw err;
+      }
+      const membership = db.prepare(`
+        SELECT status FROM project_memberships
+        WHERE userId = ? AND projectId = ? AND orgId = ?
+      `).get(userId, ctx.projectId, ctx.orgId) as { status: string } | undefined;
+      if (!membership || membership.status !== "active") {
+        return { projectId: ctx.projectId, userId, revoked: false };
+      }
+      if (target.role === "admin") {
+        const admins = db.prepare(`
+          SELECT COUNT(*) AS count
+          FROM project_memberships pm
+          JOIN users u ON u.id = pm.userId AND u.orgId = pm.orgId
+          WHERE pm.projectId = ? AND pm.orgId = ? AND pm.status = 'active' AND u.role = 'admin'
+        `).get(ctx.projectId, ctx.orgId) as { count: number };
+        if (admins.count <= 1) {
+          const err: any = new Error("Cannot revoke the last active project administrator");
+          err.status = 409;
+          throw err;
+        }
+      }
+      db.prepare(`
+        UPDATE project_memberships
+        SET status = 'revoked', revokedAt = datetime('now')
+        WHERE userId = ? AND projectId = ? AND orgId = ? AND status = 'active'
+      `).run(userId, ctx.projectId, ctx.orgId);
+      const auditId = randomUUID();
+      db.prepare(`
+        INSERT INTO audit (id, orgId, projectId, userId, action, metaJson)
+        VALUES (?, ?, ?, ?, 'project.membership.revoked', ?)
+      `).run(auditId, ctx.orgId, ctx.projectId, ctx.userId,
+        JSON.stringify({ targetUserId: userId, actorUserId: ctx.userId }));
+      return { projectId: ctx.projectId, userId, revoked: true, auditId };
+    });
+    return revoke();
+  };
+
   const memory_store = (ctx: RequestContext, input: unknown) => {
     requireWrite(ctx);
     const schema = z.object({
@@ -138,6 +218,8 @@ export function createTools(db: DB) {
   return {
     project_list,
     project_create,
+    project_member_grant,
+    project_member_revoke,
     memory_store,
     memory_search,
     memory_recent,

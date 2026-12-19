@@ -15,6 +15,9 @@ test("database roles enforce read-only viewer, write-capable user, and admin pro
     db.prepare("INSERT INTO users (id, orgId, email, role) VALUES (?, ?, ?, ?)").run("user-admin-001", "org-001", "admin@example.test", "admin");
     db.prepare("INSERT INTO users (id, orgId, email, role) VALUES (?, ?, ?, ?)").run("user-regular", "org-001", "regular@example.test", "user");
     db.prepare("INSERT INTO users (id, orgId, email, role) VALUES (?, ?, ?, ?)").run("user-viewer", "org-001", "viewer@example.test", "viewer");
+    db.prepare("INSERT INTO project_memberships (userId, projectId, orgId, status) VALUES (?, ?, ?, 'active')").run("user-admin-001", "proj-001", "org-001");
+    db.prepare("INSERT INTO project_memberships (userId, projectId, orgId, status) VALUES (?, ?, ?, 'active')").run("user-regular", "proj-001", "org-001");
+    db.prepare("INSERT INTO project_memberships (userId, projectId, orgId, status) VALUES (?, ?, ?, 'active')").run("user-viewer", "proj-001", "org-001");
     const tools = createTools(db);
     const admin = { orgId: "org-001", userId: "user-admin-001", role: "admin", projectId: "proj-001" };
     const user = { orgId: "org-001", userId: "user-regular", role: "user", projectId: "proj-001" };
@@ -32,6 +35,20 @@ test("database roles enforce read-only viewer, write-capable user, and admin pro
 
     const created = tools.project_create(admin, { name: "admin-created" });
     assert.equal(created.name, "admin-created");
+    assert.equal(db.prepare("SELECT status FROM project_memberships WHERE userId = ? AND projectId = ?").get("user-admin-001", created.id).status, "active");
+    assert.throws(() => tools.project_member_grant(user, { userId: "user-viewer" }), { status: 403 });
+    assert.throws(() => tools.project_member_revoke(viewer, { userId: "user-regular" }), { status: 403 });
+    assert.throws(() => tools.project_member_grant(admin, { userId: "missing-user" }), { status: 404 });
+    const grant = tools.project_member_grant(admin, { userId: "user-viewer" });
+    assert.equal(grant.status, "active");
+    const revoke = tools.project_member_revoke(admin, { userId: "user-viewer" });
+    assert.equal(revoke.revoked, true);
+    assert.equal(db.prepare("SELECT status FROM project_memberships WHERE userId = ? AND projectId = ?").get("user-viewer", "proj-001").status, "revoked");
+    const auditActions = db.prepare("SELECT action FROM audit WHERE projectId = ? ORDER BY createdAt, rowid").all("proj-001").map((row) => row.action);
+    assert.deepEqual(auditActions.slice(-2), ["project.membership.granted", "project.membership.revoked"]);
+    assert.throws(() => tools.project_member_revoke(admin, { userId: "user-admin-001" }), { status: 409 });
+    const adminCount = db.prepare("SELECT COUNT(*) AS count FROM project_memberships pm JOIN users u ON u.id = pm.userId WHERE pm.projectId = ? AND pm.status = 'active' AND u.role = 'admin'").get("proj-001").count;
+    assert.equal(adminCount, 1);
   } finally {
     db.close();
     rmSync(directory, { recursive: true, force: true });

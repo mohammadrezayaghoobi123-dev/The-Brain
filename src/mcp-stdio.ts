@@ -30,7 +30,9 @@ const TOOL_DEFINITIONS = [
   { name: "memory_search", description: "Search memories by query string", inputSchema: { type: "object", properties: { query: { type: "string" }, type: { type: "string" }, limit: { type: "number" } }, required: ["query"] } },
   { name: "memory_recent", description: "Get recent memories", inputSchema: { type: "object", properties: { limit: { type: "number" } } } },
   { name: "memory_stats", description: "Get memory statistics", inputSchema: { type: "object", properties: {} } },
-  { name: "project_list", description: "List projects in the configured organization", inputSchema: { type: "object", properties: {} } },
+  { name: "project_list", description: "List projects in which the configured identity has active membership", inputSchema: { type: "object", properties: {} } },
+  { name: "project_member_grant", description: "Grant a same-organization user active membership in this project (admin only)", inputSchema: { type: "object", properties: { userId: { type: "string" } }, required: ["userId"], additionalProperties: false } },
+  { name: "project_member_revoke", description: "Revoke a same-organization user's active membership in this project (admin only)", inputSchema: { type: "object", properties: { userId: { type: "string" } }, required: ["userId"], additionalProperties: false } },
   { name: "audit_log", description: "Log an audit event", inputSchema: { type: "object", properties: { action: { type: "string" }, meta: { type: "object" } }, required: ["action"] } }
 ];
 
@@ -52,6 +54,8 @@ function handleRequest(request: McpRequest): McpResponse {
           case "memory_recent": result = tools.memory_recent(context, toolArgs); break;
           case "memory_stats": result = tools.memory_stats(context); break;
           case "project_list": result = tools.project_list(context); break;
+          case "project_member_grant": result = tools.project_member_grant(context, toolArgs); break;
+          case "project_member_revoke": result = tools.project_member_revoke(context, toolArgs); break;
           case "audit_log": result = tools.audit_log(context, toolArgs); break;
           default: return { jsonrpc: "2.0", id, error: { code: -32601, message: `Unknown tool: ${String(toolName)}` } };
         }

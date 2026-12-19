@@ -34,6 +34,8 @@ async function withHttpApp(run) {
   db.prepare("INSERT INTO orgs (id, name) VALUES (?, ?)").run("org-001", "Organization A");
   db.prepare("INSERT INTO users (id, orgId, email, role) VALUES (?, ?, ?, ?)").run("user-admin-001", "org-001", "admin@example.test", "admin");
   db.prepare("INSERT INTO projects (id, orgId, name) VALUES (?, ?, ?)").run("proj-001", "org-001", "Project A");
+  db.prepare("INSERT INTO project_memberships (userId, projectId, orgId, status) VALUES (?, ?, ?, 'active')").run("user-admin-001", "proj-001", "org-001");
+  db.prepare("INSERT INTO users (id, orgId, email, role) VALUES (?, ?, ?, ?)").run("user-unassigned", "org-001", "unassigned@example.test", "user");
   db.prepare("INSERT INTO orgs (id, name) VALUES (?, ?)").run("org-b", "Organization B");
   db.prepare("INSERT INTO users (id, orgId, email, role) VALUES (?, ?, ?, ?)").run("user-regular", "org-b", "regular@example.test", "user");
   db.prepare("INSERT INTO projects (id, orgId, name) VALUES (?, ?, ?)").run("project-b", "org-b", "Project B");
@@ -117,6 +119,34 @@ test("real HTTP routes use database role and tenant authority, not JWT claims or
       headers: { authorization: "Bearer " + makeToken({ project_id: "project-c" }) }
     });
     assert.equal(crossOrg.status, 401);
+
+    const grant = await fetch(base + "/api/projects/members/grant", {
+      method: "POST",
+      headers: { authorization: "Bearer " + makeToken({ sub: "user-admin-001", project_id: "proj-001" }), "content-type": "application/json" },
+      body: JSON.stringify({ userId: "user-unassigned" })
+    });
+    assert.equal(grant.status, 200);
+    const newlyAssigned = await fetch(base + "/api/memory/recent", {
+      headers: { authorization: "Bearer " + makeToken({ sub: "user-unassigned", project_id: "proj-001" }) }
+    });
+    assert.equal(newlyAssigned.status, 200);
+
+    const revoke = await fetch(base + "/api/projects/members/revoke", {
+      method: "POST",
+      headers: { authorization: "Bearer " + makeToken({ sub: "user-admin-001", project_id: "proj-001" }), "content-type": "application/json" },
+      body: JSON.stringify({ userId: "user-unassigned" })
+    });
+    assert.equal(revoke.status, 200);
+    const afterRevoke = await fetch(base + "/api/memory/recent", {
+      headers: { authorization: "Bearer " + makeToken({ sub: "user-unassigned", project_id: "proj-001" }) }
+    });
+    assert.equal(afterRevoke.status, 401);
+    const events = await fetch(base + "/api/audit", {
+      headers: { authorization: "Bearer " + makeToken({ sub: "user-admin-001", project_id: "proj-001" }) }
+    });
+    assert.equal(events.status, 200);
+    const audit = await events.json();
+    assert.deepEqual(audit.events.map((event) => event.action), ["project.membership.revoked", "project.membership.granted"]);
   });
 });
 

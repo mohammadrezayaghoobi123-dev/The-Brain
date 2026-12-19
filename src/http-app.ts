@@ -37,6 +37,16 @@ export function createHttpApp(db: DB, authConfig: AuthConfig, allowedOrigins: st
     catch (err: any) { res.status(err.status ?? 400).json({ error: err.message }); }
   });
 
+  app.post("/api/projects/members/grant", (req, res) => {
+    try { res.json(tools.project_member_grant(getCtx(req), req.body)); }
+    catch (err: any) { res.status(err.status ?? 400).json({ error: err.message }); }
+  });
+
+  app.post("/api/projects/members/revoke", (req, res) => {
+    try { res.json(tools.project_member_revoke(getCtx(req), req.body)); }
+    catch (err: any) { res.status(err.status ?? 400).json({ error: err.message }); }
+  });
+
   app.post("/api/memory/store", (req, res) => {
     try { res.json(tools.memory_store(getCtx(req), req.body)); }
     catch (err: any) { res.status(err.status ?? 400).json({ error: err.message }); }
