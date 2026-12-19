@@ -73,13 +73,6 @@ function migrate(db: DB) {
     CREATE INDEX IF NOT EXISTS idx_audit_org_project_created ON audit(orgId, projectId, createdAt);
   `);
 
-  // Seed minimal org/user/project for local testing if empty
-  const orgCount = db.prepare(`SELECT COUNT(*) as c FROM orgs`).get() as any;
-  if (orgCount.c === 0) {
-    db.prepare(`INSERT INTO orgs (id, name) VALUES (?, ?)`).run("org-001", "Activi Dev");
-    db.prepare(`INSERT INTO users (id, orgId, email, role) VALUES (?, ?, ?, ?)`)
-      .run("user-admin-001", "org-001", "admin@activi.dev", "admin");
-    db.prepare(`INSERT INTO projects (id, orgId, name) VALUES (?, ?, ?)`)
-      .run("proj-001", "org-001", "Cloud Agents");
-  }
+  // Intentionally do not seed an organization or administrator here.
+  // Provisioning identities belongs to an explicit trusted bootstrap workflow.
 }
