@@ -147,6 +147,56 @@ test("valid bearer token cannot elevate role or change tenant/project scope", as
   });
 });
 
+test("HTTP middleware rejects a misconfigured admin service principal", async () => {
+  const app = express();
+  const invalidPrincipal = {
+    apiToken: VALID_ENV.API_TOKEN,
+    context: {
+      orgId: VALID_ENV.BRAIN_API_ORG_ID,
+      userId: VALID_ENV.BRAIN_API_USER_ID,
+      role: "admin",
+      projectId: VALID_ENV.BRAIN_API_PROJECT_ID,
+    },
+  };
+  app.use(createServiceAuthMiddleware(invalidPrincipal));
+  app.get("/probe", (_req, res) => res.json({ reached: true }));
+
+  const server = app.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const address = server.address() as AddressInfo;
+  try {
+    const response = await fetch(`http://127.0.0.1:${address.port}/probe`, {
+      headers: { Authorization: `Bearer ${VALID_ENV.API_TOKEN}` },
+    });
+    assert.equal(response.status, 503);
+    assert.equal(
+      (await response.json() as { code: string }).code,
+      "SERVICE_PRINCIPAL_CONFIGURATION_INVALID",
+    );
+  } finally {
+    await new Promise<void>((resolve, reject) => {
+      server.close((error) => error ? reject(error) : resolve());
+    });
+  }
+});
+
+test("getCtx rejects an injected admin identity instead of trusting its TypeScript type", () => {
+  const request = { header: () => undefined } as unknown as Request;
+  const invalidPrincipal = {
+    apiToken: VALID_ENV.API_TOKEN,
+    context: {
+      orgId: VALID_ENV.BRAIN_API_ORG_ID,
+      userId: VALID_ENV.BRAIN_API_USER_ID,
+      role: "admin",
+      projectId: VALID_ENV.BRAIN_API_PROJECT_ID,
+    },
+  };
+  assert.throws(
+    () => getCtx(request, invalidPrincipal),
+    /service identity\/authentication configuration is missing or invalid/i,
+  );
+});
+
 test("service configuration rejects weak API tokens", () => {
   assert.equal(
     createServicePrincipalConfig({ ...VALID_ENV, API_TOKEN: "too-short" }),
