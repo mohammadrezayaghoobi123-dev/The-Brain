@@ -49,10 +49,10 @@ There is no token-issuance endpoint in this repository. Tokens must be issued by
 
 ## MCP STDIO local mode
 
-The STDIO process is a separate local integration path and retains its local default context. Run it only for a trusted, single-user local process. Do not expose STDIO through a network bridge or shared multi-user service. The HTTP JWT controls do not authenticate STDIO clients.
+The STDIO process is a separate local integration path and is disabled by default. To enable it for a trusted local client, set `BRAIN_STDIO_ENABLED=true`, `BRAIN_STDIO_USER_ID`, and `BRAIN_STDIO_PROJECT_ID`. The user role and organization are resolved from SQLite; environment-supplied role/org values are ignored. The configured project must belong to that user's organization. Do not expose STDIO through a network bridge or shared multi-user service. The HTTP JWT controls do not authenticate STDIO clients.
 
 ```bash
-npm run start:stdio
+BRAIN_STDIO_ENABLED=true BRAIN_STDIO_USER_ID=user-admin-001 BRAIN_STDIO_PROJECT_ID=proj-001 npm run start:stdio
 ```
 
 ## Environment
