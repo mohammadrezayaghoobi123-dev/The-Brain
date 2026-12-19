@@ -71,11 +71,11 @@ export function createHttpApp(db: DB, principal: ServicePrincipalConfig | null) 
   const tools = createTools(db);
 
   const health = (_req: Request, res: Response) => {
-    res.json({ status: "ok", version: "1.1.0" });
+    res.json({ status: "ok", version: "1.0.0" });
   };
 
   app.get("/health", (_req, res) => {
-    res.json({ status: "ok", service: "the-brain", version: "1.1.0" });
+    res.json({ status: "ok", service: "the-brain", version: "1.0.0" });
   });
   // The documented Brain health route is intentionally public.
   app.get("/api/brain/health", health);

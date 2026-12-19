@@ -51,6 +51,8 @@ test("health routes are public and reveal no service identity", async () => {
       assert.equal(response.status, 200);
       const body = await response.json() as Record<string, unknown>;
       assert.equal(body.status, "ok");
+      assert.equal(body.version, "1.0.0");
+      if (route === "/health") assert.equal(body.service, "the-brain");
       assert.equal("orgId" in body, false);
       assert.equal("userId" in body, false);
     }
