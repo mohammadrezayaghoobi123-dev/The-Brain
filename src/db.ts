@@ -8,6 +8,9 @@ export function openDb(sqlitePath: string): DB {
   const abs = path.isAbsolute(sqlitePath) ? sqlitePath : path.join(process.cwd(), sqlitePath);
   fs.mkdirSync(path.dirname(abs), { recursive: true });
   const db = new Database(abs);
+  // SQLite disables FK enforcement by default. Enable it before schema setup and
+  // keep it enabled on this connection so tenant-owned rows cannot orphan.
+  db.pragma("foreign_keys = ON");
   db.pragma("journal_mode = WAL");
   migrate(db);
   return db;
