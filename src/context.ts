@@ -82,7 +82,7 @@ export function createServiceAuthMiddleware(
     }
 
     const authorization = req.header("authorization") ?? "";
-    const match = /^Bearer ([^\\s]+)$/i.exec(authorization);
+    const match = /^Bearer ([^\s]+)$/i.exec(authorization);
     if (!match || !tokenMatches(principal.apiToken, match[1])) {
       res.status(401).json({ error: "Unauthorized", message: "Unauthorized", code: "UNAUTHORIZED" });
       return;
