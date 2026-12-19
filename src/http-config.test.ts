@@ -6,12 +6,43 @@ test("HTTP listener defaults to loopback", () => {
   assert.equal(resolveHttpHost({}), "127.0.0.1");
 });
 
-test("HTTP listener accepts an explicit private IPv4 bind address", () => {
-  assert.equal(resolveHttpHost({ BRAIN_HOST: "0.0.0.0" }), "0.0.0.0");
+test("HTTP listener accepts IPv4 loopback addresses without opt-in", () => {
+  assert.equal(resolveHttpHost({ BRAIN_HOST: "127.0.0.2" }), "127.0.0.2");
 });
 
-test("HTTP listener accepts an explicit IPv6 bind address", () => {
-  assert.equal(resolveHttpHost({ BRAIN_HOST: "::" }), "::");
+test("HTTP listener accepts IPv6 loopback without opt-in", () => {
+  assert.equal(resolveHttpHost({ BRAIN_HOST: "::1" }), "::1");
+});
+
+test("HTTP listener rejects wildcard IPv4 bind without explicit opt-in", () => {
+  assert.throws(
+    () => resolveHttpHost({ BRAIN_HOST: "0.0.0.0" }),
+    /Non-loopback BRAIN_HOST requires BRAIN_ALLOW_NON_LOOPBACK_BIND=true/,
+  );
+});
+
+test("HTTP listener rejects wildcard IPv6 bind without explicit opt-in", () => {
+  assert.throws(
+    () => resolveHttpHost({ BRAIN_HOST: "::" }),
+    /Non-loopback BRAIN_HOST requires BRAIN_ALLOW_NON_LOOPBACK_BIND=true/,
+  );
+});
+
+test("HTTP listener accepts wildcard binds only with explicit opt-in", () => {
+  assert.equal(
+    resolveHttpHost({
+      BRAIN_HOST: "0.0.0.0",
+      BRAIN_ALLOW_NON_LOOPBACK_BIND: "true",
+    }),
+    "0.0.0.0",
+  );
+  assert.equal(
+    resolveHttpHost({
+      BRAIN_HOST: "::",
+      BRAIN_ALLOW_NON_LOOPBACK_BIND: "true",
+    }),
+    "::",
+  );
 });
 
 test("HTTP listener trims configured IP literals", () => {

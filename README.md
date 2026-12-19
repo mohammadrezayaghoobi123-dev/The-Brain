@@ -51,7 +51,7 @@ The HTTP service principal is configured only by the deployment environment:
 
 HTTP `x-org-id`, `x-user-id`, `x-user-role`, and `x-project-id` headers are ignored. The HTTP role is always `service`; it cannot be elevated by a caller. Do not describe this as full multi-tenant authentication: a trusted JWT/identity issuer and server-side membership authorization are still required for per-user or cross-tenant access. CORS is not enabled by the HTTP service; expose it through a same-origin gateway or a separately reviewed origin allowlist.
 
-The HTTP listener binds to `127.0.0.1` by default. For Hub/Backend processes in separate containers, set `BRAIN_HOST=0.0.0.0` only on a private container network with network-level access controls; retain Bearer authentication and terminate external TLS at a reviewed reverse proxy. Do not expose the raw HTTP listener directly to the public Internet.
+The HTTP listener binds to `127.0.0.1` by default. Any non-loopback bind (including `0.0.0.0` or `::`) additionally requires `BRAIN_ALLOW_NON_LOOPBACK_BIND=true`. Set that acknowledgement only after verifying that a private container/network boundary restricts reachability; the flag does not enforce network isolation. Retain Bearer authentication and terminate external TLS at a reviewed reverse proxy. Do not expose the raw HTTP listener directly to the public Internet.
 
 The MCP STDIO process remains a separate local single-user mode and does not use HTTP bearer authentication. Do not expose STDIO defaults as a remote multi-tenant security boundary.
 
