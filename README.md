@@ -120,7 +120,7 @@ The same policy is enforced in the shared tool layer, so HTTP and STDIO cannot d
 - HTTP binds to loopback only; remote host binding fails closed.
 - CORS uses exact origin matching and never enables credentials.
 - The service verifies JWT signature, issuer, audience, expiry, not-before, and issued-at bounds.
-- User role and organization are database-derived; project membership is checked on every HTTP request and once at STDIO process startup.
+- User role, organization, project ownership, and active membership are database-derived. HTTP resolves them on every request; STDIO re-resolves them from SQLite before every `tools/call`, so membership revocation or role changes take effect on the next tool call in an already-running process.
 - Membership rows are protected by database foreign keys and tenant-consistency triggers; cross-organization membership rows are rejected even if written outside the application tools.
 - Existing databases receive an empty membership relation; there is no automatic membership backfill. A reviewed trusted provisioning/backfill procedure is required before rollout to populated installations.
 - SQLite foreign-key enforcement is explicitly enabled on every application connection; orphan references are rejected.
