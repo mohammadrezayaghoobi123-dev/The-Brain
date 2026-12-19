@@ -214,6 +214,7 @@ test("audit append-only guard blocks INSERT OR REPLACE from replacing an existin
       db.prepare("INSERT INTO audit (id,orgId,projectId,userId,action,metaJson) VALUES (?,?,?,?,?,?)")
         .run("audit-a", "org-a", "project-a", "user-a", "memory.deleted", '{"memoryId":"original"}');
 
+      assert.equal(db.pragma("recursive_triggers", { simple: true }), 1);
       assert.throws(() => db.prepare(
         "INSERT OR REPLACE INTO audit (id,orgId,projectId,userId,action,metaJson) VALUES (?,?,?,?,?,?)",
       ).run("audit-a", "org-a", "project-a", "user-a", "client.reported", '{"forged":true}'), /append-only/i);

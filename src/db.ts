@@ -21,6 +21,9 @@ export function openDb(sqlitePath: string): DB {
 
   try {
     db.pragma("foreign_keys = ON");
+    // SQLite REPLACE deletes conflicting rows; recursive triggers are required
+    // for the audit append-only DELETE guard to observe and reject that delete.
+    db.pragma("recursive_triggers = ON");
     db.pragma("busy_timeout = 5000");
     db.pragma("journal_mode = WAL");
     migrate(db);
