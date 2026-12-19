@@ -162,3 +162,37 @@ The HTTP entrypoint explicitly binds to `127.0.0.1`, not `0.0.0.0` or a public i
 The default `SQLITE_PATH=./data/brain.sqlite` and the single `openDb()` invocation establish the candidate's local-file persistence model only. SQLite WAL and `busy_timeout=5000` do not establish safe multi-host shared-volume semantics, cross-process failover, or a distributed transaction boundary. Existing receiver-side idempotency is scoped by a database uniqueness constraint, but this alone is not evidence that future receipt challenge consumption, replay claims, protected operations and audit writes share a proven deployment-wide transaction.
 
 **Required evidence before transport or replay implementation:** identify the actual process supervisor and deployment manifest; record listener/proxy topology and TLS termination; identify the persistent volume and filesystem/locking guarantees; establish restart/backup/restore and single-writer behavior; and prove the Worker-to-Backend workload-authenticated path end-to-end in a disposable environment. Until then, no public bind change, proxy assumption, shared-volume claim, or Actor route is authorized.
+
+
+## 11. MCP Hub ↔ Backend integration topology mismatch — 2026-12-19
+
+A source-level comparison of the current MCP Hub default configuration, its client, its integration workflow, and the stacked `The-Brain` PR #2 candidate found a material integration gap.
+
+### Verified configuration mismatch
+
+- MCP Hub `.env.example` sets `BRAIN_API_URL=http://localhost:3001`.
+- MCP Hub `src/brain/client.ts` uses the same `http://localhost:3001` fallback when `BRAIN_API_URL` is unset.
+- The-Brain PR #2 candidate `.env.example` defaults `BRAIN_PORT=7071`.
+- The-Brain PR #2 candidate `src/http.ts` binds its listener to `127.0.0.1` on that configured port.
+
+Therefore the checked-in defaults disagree on port (3001 vs 7071). In addition, `localhost` inside a separately deployed Hub container/process is that Hub runtime's own loopback namespace; it does not address a separate Backend container/host. Even matching the port does not prove cross-container reachability. The Backend's loopback-only bind prevents direct remote Worker/Hub access absent a separately evidenced local proxy, sidecar, tunnel, or same-host network arrangement.
+
+### Verified integration-workflow provenance mismatch
+
+The Hub workflow `.github/workflows/backend-contract-integration.yml` currently:
+- checks out `mohammadrezayaghoobi123-dev/Master_Brain` at immutable commit `489d086d38f46165084c7b6c5bf918be83f9fa0a`, not `mohammadrezayaghoobi123-dev/The-Brain` PR #2 candidate;
+- provisions PostgreSQL 16 and configures port `8080`, `DATABASE_URL`, `BRAIN_INTEGRATION_URL`, and `BRAIN_INTEGRATION_TOKEN`;
+- runs `tests/brain-backend.integration.test.ts` against that pinned checkout.
+
+The inspected The-Brain PR #2 candidate instead uses local SQLite, `BRAIN_PORT=7071`, `API_TOKEN`, and a loopback listener. Consequently, a successful run of this Hub workflow is not evidence of compatibility with The-Brain PR #2, its SQLite schema, or its current HTTP/auth contract. The workflow is a separate historical integration target and must not be counted as proof for this stacked PR chain.
+
+### Required atomic repair before claiming integration
+
+1. Select and record the canonical Backend repository and immutable commit/branch that the Hub is intended to consume. Do not silently mix `Master_Brain` and `The-Brain`.
+2. Define a deployment-owned Hub-to-Backend URL and network topology. Do not use `localhost` across isolated containers; do not widen the Backend bind to a public interface as a shortcut.
+3. Align port, route prefix, bearer credential name/semantics, health response, error contract, idempotency behavior, and API version from the exact selected Backend source.
+4. Replace or split the Hub integration workflow so one named job checks out the exact intended Backend SHA and runs the real Hub client against it. A separate legacy workflow must be labeled as such and must not satisfy the new gate.
+5. Add a fail-closed configuration test that rejects placeholder localhost defaults for non-local deployment and asserts the exact expected API contract.
+6. Run the cross-repository integration test with the actual selected Backend process, including startup, health, read, write, idempotent retry, timeout, and process restart. Keep it isolated from production data.
+
+**Disposition:** Hub ↔ The-Brain candidate integration = **BLOCKED / NOT PROVEN**. The port mismatch and stale integration-workflow target are source-verified. Actual deployed network topology and selected canonical Backend remain **UNKNOWN**. No runtime config, secret, listener, workflow, merge, or deployment was changed by this evidence update.
