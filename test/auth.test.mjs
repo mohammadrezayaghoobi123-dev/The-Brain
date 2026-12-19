@@ -43,6 +43,11 @@ async function withAuthServer(handler, callback) {
   }
 }
 
+function liveToken(claimOverrides = {}) {
+  const issuedAt = Math.floor(Date.now() / 1000);
+  return token({ iat: issuedAt, exp: issuedAt + 60, ...claimOverrides });
+}
+
 function token(claimOverrides = {}, header = { alg: "HS256", typ: "JWT" }) {
   const encode = (value) => Buffer.from(JSON.stringify(value)).toString("base64url");
   const h = encode(header);
@@ -98,7 +103,7 @@ test("HTTP middleware uses database authority and rejects a cross-organization p
   await withAuthServer((req, res) => res.json(req.brainContext), async (url) => {
     const allowed = await fetch(url, {
       headers: {
-        authorization: "Bearer " + token({ role: "admin", orgId: "org-b" }),
+        authorization: "Bearer " + liveToken({ role: "admin", orgId: "org-b" }),
         "x-org-id": "org-b",
         "x-user-role": "admin"
       }
@@ -106,7 +111,7 @@ test("HTTP middleware uses database authority and rejects a cross-organization p
     assert.equal(allowed.status, 200);
     assert.deepEqual(await allowed.json(), { orgId: "org-a", userId: "user-a", role: "user", projectId: "project-a" });
 
-    const denied = await fetch(url, { headers: { authorization: "Bearer " + token({ project_id: "project-b" }) } });
+    const denied = await fetch(url, { headers: { authorization: "Bearer " + liveToken({ project_id: "project-b" }) } });
     assert.equal(denied.status, 401);
   });
 });
