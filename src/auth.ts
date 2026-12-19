@@ -34,7 +34,8 @@ function decodeSegment(segment: string): any {
 
 /** Verify a narrowly-scoped HS256 JWT. No caller-supplied identity headers are trusted. */
 export function verifyAccessToken(token: string, config: AuthConfig, nowSeconds = Math.floor(Date.now() / 1000)): JwtClaims {
-  if (!config.secret || Buffer.byteLength(config.secret, "utf8") < 32 || !config.issuer || !config.audience) {
+  if (!config.secret || Buffer.byteLength(config.secret, "utf8") < 32 || !config.issuer || !config.audience ||
+      !Number.isInteger(config.maxTokenLifetimeSeconds) || config.maxTokenLifetimeSeconds < 60 || config.maxTokenLifetimeSeconds > 3600) {
     throw new Error("JWT authentication is not configured safely");
   }
 
