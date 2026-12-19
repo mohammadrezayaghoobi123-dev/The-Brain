@@ -10,7 +10,7 @@
     "build": "tsc",
     "start": "node dist/http.js",
     "start:stdio": "node dist/mcp-stdio.js",
-    "test": "npm run build && node --test dist/context.test.js dist/db.test.js dist/brain-contract.test.js dist/service-principal.test.js dist/http-app.test.js dist/tools.test.js",
+    "test": "npm run build && node --test dist/context.test.js dist/db.test.js dist/brain-contract.test.js dist/service-principal.test.js dist/http-app.test.js dist/tools.test.js dist/http-config.test.js",
     "provision:service": "npm run build && node dist/provision-service.js",
     "provision:local": "npm run build && node dist/provision-local.js"
   },
