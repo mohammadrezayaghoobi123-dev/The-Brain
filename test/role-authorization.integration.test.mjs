@@ -10,6 +10,9 @@ test("database roles enforce read-only viewer, write-capable user, and admin pro
   const directory = mkdtempSync(join(tmpdir(), "the-brain-rbac-"));
   const db = openDb(join(directory, "rbac.sqlite"));
   try {
+    db.prepare("INSERT INTO orgs (id, name) VALUES (?, ?)").run("org-001", "RBAC Test Organization");
+    db.prepare("INSERT INTO projects (id, orgId, name) VALUES (?, ?, ?)").run("proj-001", "org-001", "RBAC Test Project");
+    db.prepare("INSERT INTO users (id, orgId, email, role) VALUES (?, ?, ?, ?)").run("user-admin-001", "org-001", "admin@example.test", "admin");
     db.prepare("INSERT INTO users (id, orgId, email, role) VALUES (?, ?, ?, ?)").run("user-regular", "org-001", "regular@example.test", "user");
     db.prepare("INSERT INTO users (id, orgId, email, role) VALUES (?, ?, ?, ?)").run("user-viewer", "org-001", "viewer@example.test", "viewer");
     const tools = createTools(db);
