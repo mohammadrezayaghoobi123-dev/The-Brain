@@ -222,18 +222,31 @@ export function createTools(db: DB) {
           if (existing.requestHash !== hash) {
             throw new RouteError(409, "IDEMPOTENCY_KEY_REUSED", "Idempotency-Key was already used with a different request");
           }
-          const previousEntry = JSON.parse(existing.responseJson) as BrainEntry;
-          const activeRow = db.prepare("SELECT deletedAt FROM memories WHERE id = ? AND orgId = ? AND projectId = ?")
-            .get(previousEntry.id, ctx.orgId, ctx.projectId) as { deletedAt: string | null } | undefined;
-          if (!activeRow || activeRow.deletedAt !== null) {
+          const replayEntry = JSON.parse(existing.responseJson) as BrainEntry;
+          const persisted = db.prepare(`
+            SELECT deletedAt FROM memories
+            WHERE id = ? AND orgId = ? AND projectId = ?
+          `).get(replayEntry.id, ctx.orgId, ctx.projectId) as {
+            deletedAt: string | null;
+          } | undefined;
+
+          if (!persisted) {
             throw new RouteError(
-              410,
-              "IDEMPOTENCY_RESULT_INACTIVE",
-              "The original idempotent result is no longer active; a new Idempotency-Key is required",
+              409,
+              "IDEMPOTENCY_RESULT_UNAVAILABLE",
+              "The original idempotent result is no longer available",
             );
           }
+          if (persisted.deletedAt !== null) {
+            throw new RouteError(
+              409,
+              "IDEMPOTENCY_RESULT_TOMBSTONED",
+              "The original idempotent result was deleted and cannot be replayed as an active save",
+            );
+          }
+
           return {
-            entry: previousEntry,
+            entry: replayEntry,
             status: existing.responseStatus,
             replayed: true,
           };

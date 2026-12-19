@@ -66,8 +66,8 @@ test("idempotency never reports a soft-deleted result as a successful replay", (
       (error: unknown) => Boolean(
         error &&
         typeof error === "object" &&
-        (error as { status?: number; code?: string }).status === 410 &&
-        (error as { code?: string }).code === "IDEMPOTENCY_RESULT_INACTIVE",
+        (error as { status?: number; code?: string }).status === 409 &&
+        (error as { code?: string }).code === "IDEMPOTENCY_RESULT_TOMBSTONED",
       ),
     );
     assert.equal(tools.brain_entry_recent(ctx, { limit: 10 }).length, 0);
