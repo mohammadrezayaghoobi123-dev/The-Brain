@@ -53,6 +53,26 @@ test("SQLite foreign key enforcement is enabled and rejects orphan tenant record
   });
 });
 
+test("SQLite tenant guards reject cross-organization memory and audit ownership", () => {
+  withDatabase((db) => {
+    assert.throws(() => db.prepare(
+      "INSERT INTO memories (id, orgId, projectId, userId, type, content) VALUES (?, ?, ?, ?, ?, ?)"
+    ).run("cross-org-user", "org-b", "project-b", "user-admin-001", "note", "must reject"));
+    assert.throws(() => db.prepare(
+      "INSERT INTO memories (id, orgId, projectId, userId, type, content) VALUES (?, ?, ?, ?, ?, ?)"
+    ).run("cross-org-project", "org-b", "proj-001", "user-b", "note", "must reject"));
+    assert.throws(() => db.prepare(
+      "INSERT INTO audit (id, orgId, projectId, userId, action) VALUES (?, ?, ?, ?, ?)"
+    ).run("cross-org-audit", "org-b", "project-b", "user-admin-001", "must.reject"));
+
+    db.prepare(
+      "INSERT INTO memories (id, orgId, projectId, userId, type, content) VALUES (?, ?, ?, ?, ?, ?)"
+    ).run("valid-memory", "org-b", "project-b", "user-b", "note", "valid");
+    assert.throws(() => db.prepare("UPDATE memories SET userId = ? WHERE id = ?").run("user-admin-001", "valid-memory"));
+    assert.equal(db.prepare("SELECT COUNT(*) AS count FROM memories WHERE id LIKE 'cross-%'").get().count, 0);
+  });
+});
+
 test("STDIO identity is resolved against real SQLite rows and actual persisted role", () => {
   withDatabase((db) => {
     const context = resolveStdioContext(db, {
