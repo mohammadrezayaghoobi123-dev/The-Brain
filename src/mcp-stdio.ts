@@ -3,18 +3,19 @@
 import * as readline from "node:readline";
 import { openDb } from "./db.js";
 import { createTools } from "./tools.js";
-import { resolveStdioContext } from "./stdio-auth.js";
+import { resolveStdioContext, type StdioEnvironment } from "./stdio-auth.js";
 import type { RequestContext } from "./context.js";
 
 const SQLITE_PATH = process.env.SQLITE_PATH ?? "./data/brain.sqlite";
+const stdioEnvironment: StdioEnvironment = {
+  BRAIN_STDIO_ENABLED: process.env.BRAIN_STDIO_ENABLED,
+  BRAIN_STDIO_USER_ID: process.env.BRAIN_STDIO_USER_ID,
+  BRAIN_STDIO_PROJECT_ID: process.env.BRAIN_STDIO_PROJECT_ID
+};
 const db = openDb(SQLITE_PATH);
-let context: RequestContext;
+let startupContext: RequestContext;
 try {
-  context = resolveStdioContext(db, {
-    BRAIN_STDIO_ENABLED: process.env.BRAIN_STDIO_ENABLED,
-    BRAIN_STDIO_USER_ID: process.env.BRAIN_STDIO_USER_ID,
-    BRAIN_STDIO_PROJECT_ID: process.env.BRAIN_STDIO_PROJECT_ID
-  });
+  startupContext = resolveStdioContext(db, stdioEnvironment);
 } catch (error) {
   console.error("[the-brain] STDIO startup refused:", error instanceof Error ? error.message : "invalid configuration");
   db.close();
@@ -45,6 +46,9 @@ function handleRequest(request: McpRequest): McpResponse {
       case "tools/list":
         return { jsonrpc: "2.0", id, result: { tools: TOOL_DEFINITIONS } };
       case "tools/call": {
+        // Re-read user role, organization, project, and active membership for EVERY call.
+        // A long-lived STDIO process must not retain authority after revocation/downgrade.
+        const context = resolveStdioContext(db, stdioEnvironment);
         const toolName = (params as any)?.name;
         const toolArgs = (params as any)?.arguments ?? {};
         let result: unknown;
@@ -81,4 +85,4 @@ rl.on("line", (line) => {
 rl.on("close", () => { db.close(); process.exit(0); });
 console.error("[the-brain] MCP STDIO server started in explicitly configured local mode");
 console.error(`[the-brain] sqlite: ${SQLITE_PATH}`);
-console.error(`[the-brain] identity: ${context.userId} / ${context.projectId}`);
+console.error(`[the-brain] identity: ${startupContext.userId} / ${startupContext.projectId}`);
