@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import type { DB } from "./db.js";
+import { requireAdmin, requireWrite } from "./context.js";
 import type { RequestContext } from "./context.js";
 
 export function createTools(db: DB) {
@@ -10,6 +11,7 @@ export function createTools(db: DB) {
   };
 
   const project_create = (ctx: RequestContext, input: unknown) => {
+    requireAdmin(ctx);
     const schema = z.object({
       name: z.string().min(1),
       description: z.string().optional()
@@ -22,6 +24,7 @@ export function createTools(db: DB) {
   };
 
   const memory_store = (ctx: RequestContext, input: unknown) => {
+    requireWrite(ctx);
     const schema = z.object({
       type: z.string().min(1),
       content: z.string().min(1),
@@ -76,6 +79,7 @@ export function createTools(db: DB) {
   };
 
   const audit_log = (ctx: RequestContext, input: unknown) => {
+    requireWrite(ctx);
     const schema = z.object({
       action: z.string().min(1),
       meta: z.record(z.any()).optional().default({})
