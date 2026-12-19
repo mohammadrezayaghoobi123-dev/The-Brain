@@ -10,7 +10,7 @@
     "build": "tsc",
     "start": "node dist/http.js",
     "start:stdio": "node dist/mcp-stdio.js",
-    "test": "echo \"No tests yet\" && exit 0"
+    "test": "npm run build && node --test"
   },
   "keywords": ["mcp", "brain", "memory", "claude"],
   "author": "activi-dev",

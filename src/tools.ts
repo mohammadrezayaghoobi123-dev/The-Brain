@@ -1,27 +1,119 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import type { DB } from "./db.js";
+import { requireAdmin, requireWrite } from "./context.js";
 import type { RequestContext } from "./context.js";
 
 export function createTools(db: DB) {
   const project_list = (ctx: RequestContext) => {
-    return db.prepare(`SELECT id, name, createdAt FROM projects WHERE orgId = ? ORDER BY createdAt DESC`)
-      .all(ctx.orgId);
+    return db.prepare(`
+      SELECT p.id, p.name, p.createdAt FROM projects p
+      JOIN project_memberships pm ON pm.projectId = p.id AND pm.orgId = p.orgId
+        AND pm.userId = ? AND pm.status = 'active'
+      WHERE p.orgId = ? ORDER BY p.createdAt DESC
+    `).all(ctx.userId, ctx.orgId);
   };
 
   const project_create = (ctx: RequestContext, input: unknown) => {
+    requireAdmin(ctx);
     const schema = z.object({
       name: z.string().min(1),
       description: z.string().optional()
     });
     const { name, description } = schema.parse(input);
     const id = randomUUID();
-    db.prepare(`INSERT INTO projects (id, orgId, name, description) VALUES (?, ?, ?, ?)`)
-      .run(id, ctx.orgId, name, description ?? null);
+    const createProject = db.transaction(() => {
+      db.prepare(`INSERT INTO projects (id, orgId, name, description) VALUES (?, ?, ?, ?)`)
+        .run(id, ctx.orgId, name, description ?? null);
+      db.prepare(`INSERT INTO project_memberships (userId, projectId, orgId, status) VALUES (?, ?, ?, 'active')`)
+        .run(ctx.userId, id, ctx.orgId);
+    });
+    createProject();
     return { id, name };
   };
 
+  const project_member_grant = (ctx: RequestContext, input: unknown) => {
+    requireAdmin(ctx);
+    const schema = z.object({ userId: z.string().trim().min(1).max(128) }).strict();
+    const { userId } = schema.parse(input);
+    const grant = db.transaction(() => {
+      const target = db.prepare("SELECT id FROM users WHERE id = ? AND orgId = ?")
+        .get(userId, ctx.orgId) as { id: string } | undefined;
+      if (!target) {
+        const err: any = new Error("User not found in this organization");
+        err.status = 404;
+        throw err;
+      }
+      db.prepare(`
+        INSERT INTO project_memberships (userId, projectId, orgId, status, createdAt, revokedAt)
+        VALUES (?, ?, ?, 'active', datetime('now'), NULL)
+        ON CONFLICT(userId, projectId) DO UPDATE SET
+          orgId = excluded.orgId,
+          status = 'active',
+          createdAt = datetime('now'),
+          revokedAt = NULL
+      `).run(userId, ctx.projectId, ctx.orgId);
+      const auditId = randomUUID();
+      db.prepare(`
+        INSERT INTO audit (id, orgId, projectId, userId, action, metaJson)
+        VALUES (?, ?, ?, ?, 'project.membership.granted', ?)
+      `).run(auditId, ctx.orgId, ctx.projectId, ctx.userId,
+        JSON.stringify({ targetUserId: userId, actorUserId: ctx.userId }));
+      return { projectId: ctx.projectId, userId, status: "active", auditId };
+    });
+    return grant();
+  };
+
+  const project_member_revoke = (ctx: RequestContext, input: unknown) => {
+    requireAdmin(ctx);
+    const schema = z.object({ userId: z.string().trim().min(1).max(128) }).strict();
+    const { userId } = schema.parse(input);
+    const revoke = db.transaction(() => {
+      const target = db.prepare("SELECT id, role FROM users WHERE id = ? AND orgId = ?")
+        .get(userId, ctx.orgId) as { id: string; role: string } | undefined;
+      if (!target) {
+        const err: any = new Error("User not found in this organization");
+        err.status = 404;
+        throw err;
+      }
+      const membership = db.prepare(`
+        SELECT status FROM project_memberships
+        WHERE userId = ? AND projectId = ? AND orgId = ?
+      `).get(userId, ctx.projectId, ctx.orgId) as { status: string } | undefined;
+      if (!membership || membership.status !== "active") {
+        return { projectId: ctx.projectId, userId, revoked: false };
+      }
+      if (target.role === "admin") {
+        const admins = db.prepare(`
+          SELECT COUNT(*) AS count
+          FROM project_memberships pm
+          JOIN users u ON u.id = pm.userId AND u.orgId = pm.orgId
+          WHERE pm.projectId = ? AND pm.orgId = ? AND pm.status = 'active' AND u.role = 'admin'
+        `).get(ctx.projectId, ctx.orgId) as { count: number };
+        if (admins.count <= 1) {
+          const err: any = new Error("Cannot revoke the last active project administrator");
+          err.status = 409;
+          throw err;
+        }
+      }
+      db.prepare(`
+        UPDATE project_memberships
+        SET status = 'revoked', revokedAt = datetime('now')
+        WHERE userId = ? AND projectId = ? AND orgId = ? AND status = 'active'
+      `).run(userId, ctx.projectId, ctx.orgId);
+      const auditId = randomUUID();
+      db.prepare(`
+        INSERT INTO audit (id, orgId, projectId, userId, action, metaJson)
+        VALUES (?, ?, ?, ?, 'project.membership.revoked', ?)
+      `).run(auditId, ctx.orgId, ctx.projectId, ctx.userId,
+        JSON.stringify({ targetUserId: userId, actorUserId: ctx.userId }));
+      return { projectId: ctx.projectId, userId, revoked: true, auditId };
+    });
+    return revoke();
+  };
+
   const memory_store = (ctx: RequestContext, input: unknown) => {
+    requireWrite(ctx);
     const schema = z.object({
       type: z.string().min(1),
       content: z.string().min(1),
@@ -76,6 +168,7 @@ export function createTools(db: DB) {
   };
 
   const audit_log = (ctx: RequestContext, input: unknown) => {
+    requireWrite(ctx);
     const schema = z.object({
       action: z.string().min(1),
       meta: z.record(z.any()).optional().default({})
@@ -125,6 +218,8 @@ export function createTools(db: DB) {
   return {
     project_list,
     project_create,
+    project_member_grant,
+    project_member_revoke,
     memory_store,
     memory_search,
     memory_recent,

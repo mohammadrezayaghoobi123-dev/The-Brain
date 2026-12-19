@@ -1,28 +1,23 @@
-import { z } from "zod";
 import type { Request } from "express";
+import { z } from "zod";
 
 export const RequestContextSchema = z.object({
   orgId: z.string().min(1),
   userId: z.string().min(1),
-  role: z.string().min(1).default("user"),
+  role: z.enum(["admin", "user", "viewer"]),
   projectId: z.string().min(1)
 });
 
 export type RequestContext = z.infer<typeof RequestContextSchema>;
 
-/**
- * v1: Kontext kommt über Headers:
- *  x-org-id, x-user-id, x-user-role, x-project-id
- * Später: JWT -> orgId/userId/role/projectId server-side.
- */
+/** Context is attached only by the verified bearer-token middleware. */
 export function getCtx(req: Request): RequestContext {
-  const raw = {
-    orgId: req.header("x-org-id") ?? "org-001",
-    userId: req.header("x-user-id") ?? "user-admin-001",
-    role: req.header("x-user-role") ?? "admin",
-    projectId: req.header("x-project-id") ?? "proj-001"
-  };
-  return RequestContextSchema.parse(raw);
+  if (!req.brainContext) {
+    const err: any = new Error("Unauthorized");
+    err.status = 401;
+    throw err;
+  }
+  return RequestContextSchema.parse(req.brainContext);
 }
 
 export function requireAdmin(ctx: RequestContext) {
@@ -31,4 +26,17 @@ export function requireAdmin(ctx: RequestContext) {
     err.status = 403;
     throw err;
   }
+}
+
+/** Mutating memory and audit operations are unavailable to read-only viewers. */
+export function requireWrite(ctx: RequestContext) {
+  if (ctx.role === "viewer") {
+    const err: any = new Error("Write access required");
+    err.status = 403;
+    throw err;
+  }
+}
+
+export function isRequestRole(role: string): role is RequestContext["role"] {
+  return role === "admin" || role === "user" || role === "viewer";
 }

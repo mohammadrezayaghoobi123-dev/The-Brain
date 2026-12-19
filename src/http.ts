@@ -1,123 +1,44 @@
-import express from "express";
-import cors from "cors";
 import dotenv from "dotenv";
 import { openDb } from "./db.js";
-import { getCtx } from "./context.js";
-import { createTools } from "./tools.js";
+import { createHttpApp } from "./http-app.js";
 
 dotenv.config();
 
 const PORT = Number(process.env.BRAIN_PORT ?? 7071);
+const HOST = process.env.BRAIN_HOST ?? "127.0.0.1";
 const SQLITE_PATH = process.env.SQLITE_PATH ?? "./data/brain.sqlite";
+const JWT_SECRET = process.env.JWT_SECRET ?? "";
+const JWT_ISSUER = process.env.JWT_ISSUER ?? "";
+const JWT_AUDIENCE = process.env.JWT_AUDIENCE ?? "";
+const JWT_MAX_TTL_SECONDS = Number(process.env.JWT_MAX_TTL_SECONDS ?? 900);
+const ALLOWED_HOSTS = new Set(["127.0.0.1", "::1", "localhost"]);
+
+if (!Number.isInteger(PORT) || PORT < 1 || PORT > 65535) throw new Error("BRAIN_PORT must be an integer from 1 to 65535");
+if (!ALLOWED_HOSTS.has(HOST)) throw new Error("BRAIN_HOST must be loopback (127.0.0.1, ::1, or localhost)");
+if (Buffer.byteLength(JWT_SECRET, "utf8") < 32 || !JWT_ISSUER || !JWT_AUDIENCE ||
+    !Number.isInteger(JWT_MAX_TTL_SECONDS) || JWT_MAX_TTL_SECONDS < 60 || JWT_MAX_TTL_SECONDS > 3600) {
+  throw new Error("HTTP API requires JWT_SECRET (32+ bytes), JWT_ISSUER, and JWT_AUDIENCE");
+}
+
+const allowedOrigins = (process.env.ALLOW_ORIGINS ?? "")
+  .split(",").map((value) => value.trim()).filter(Boolean);
+for (const origin of allowedOrigins) {
+  let parsed: URL;
+  try { parsed = new URL(origin); } catch { throw new Error(`Invalid ALLOW_ORIGINS entry: ${origin}`); }
+  if (parsed.origin !== origin || !["http:", "https:"].includes(parsed.protocol)) {
+    throw new Error(`ALLOW_ORIGINS entries must be exact HTTP(S) origins: ${origin}`);
+  }
+}
 
 const db = openDb(SQLITE_PATH);
-const tools = createTools(db);
+const app = createHttpApp(db, {
+  secret: JWT_SECRET,
+  issuer: JWT_ISSUER,
+  audience: JWT_AUDIENCE,
+  maxTokenLifetimeSeconds: JWT_MAX_TTL_SECONDS
+}, allowedOrigins);
 
-const app = express();
-app.use(cors());
-app.use(express.json({ limit: "2mb" }));
-
-// Health Check
-app.get("/health", (_req, res) => {
-  res.json({
-    status: "ok",
-    service: "the-brain",
-    time: new Date().toISOString(),
-    version: "1.0.0"
-  });
-});
-
-// Projects
-app.get("/api/projects", (req, res) => {
-  try {
-    const ctx = getCtx(req);
-    res.json({ projects: tools.project_list(ctx) });
-  } catch (err: any) {
-    res.status(400).json({ error: err.message });
-  }
-});
-
-app.post("/api/projects", (req, res) => {
-  try {
-    const ctx = getCtx(req);
-    const out = tools.project_create(ctx, req.body);
-    res.json(out);
-  } catch (err: any) {
-    res.status(400).json({ error: err.message });
-  }
-});
-
-// Memory
-app.post("/api/memory/store", (req, res) => {
-  try {
-    const ctx = getCtx(req);
-    const out = tools.memory_store(ctx, req.body);
-    res.json(out);
-  } catch (err: any) {
-    res.status(400).json({ error: err.message });
-  }
-});
-
-app.post("/api/memory/search", (req, res) => {
-  try {
-    const ctx = getCtx(req);
-    const out = tools.memory_search(ctx, req.body);
-    res.json({ results: out });
-  } catch (err: any) {
-    res.status(400).json({ error: err.message });
-  }
-});
-
-app.get("/api/memory/recent", (req, res) => {
-  try {
-    const ctx = getCtx(req);
-    const limit = req.query.limit ? Number(req.query.limit) : 10;
-    const out = tools.memory_recent(ctx, { limit });
-    res.json({ results: out });
-  } catch (err: any) {
-    res.status(400).json({ error: err.message });
-  }
-});
-
-app.get("/api/memory/stats", (req, res) => {
-  try {
-    const ctx = getCtx(req);
-    const out = tools.memory_stats(ctx);
-    res.json(out);
-  } catch (err: any) {
-    res.status(400).json({ error: err.message });
-  }
-});
-
-// Audit
-app.post("/api/audit/log", (req, res) => {
-  try {
-    const ctx = getCtx(req);
-    const out = tools.audit_log(ctx, req.body);
-    res.json(out);
-  } catch (err: any) {
-    res.status(400).json({ error: err.message });
-  }
-});
-
-app.get("/api/audit", (req, res) => {
-  try {
-    const ctx = getCtx(req);
-    const limit = req.query.limit ? Number(req.query.limit) : 50;
-    const out = tools.audit_list(ctx, { limit });
-    res.json({ events: out });
-  } catch (err: any) {
-    res.status(400).json({ error: err.message });
-  }
-});
-
-// Error handler
-app.use((err: any, _req: any, res: any, _next: any) => {
-  const status = err.status || 500;
-  res.status(status).json({ error: err.message ?? "Unknown error" });
-});
-
-app.listen(PORT, () => {
-  console.log(`[the-brain] listening on http://127.0.0.1:${PORT}`);
+app.listen(PORT, HOST, () => {
+  console.log(`[the-brain] listening on http://${HOST}:${PORT}`);
   console.log(`[the-brain] sqlite: ${SQLITE_PATH}`);
 });
