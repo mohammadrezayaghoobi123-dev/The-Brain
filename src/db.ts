@@ -17,7 +17,8 @@ export function openDb(sqlitePath: string): DB {
 }
 
 function migrate(db: DB) {
-  db.exec(`
+  const applySchema = db.transaction(() => {
+    db.exec(`
     CREATE TABLE IF NOT EXISTS orgs (
       id TEXT PRIMARY KEY,
       name TEXT NOT NULL,
@@ -111,7 +112,9 @@ function migrate(db: DB) {
     BEGIN
       SELECT RAISE(ABORT, 'audit tenant ownership mismatch');
     END;
-  `);
+    `);
+  });
+  applySchema();
 
   // Intentionally do not seed an organization or administrator here.
   // Provisioning identities belongs to an explicit trusted bootstrap workflow.
