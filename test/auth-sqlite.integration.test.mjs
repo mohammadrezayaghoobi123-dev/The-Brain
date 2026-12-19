@@ -22,6 +22,20 @@ function withDatabase(run) {
   }
 }
 
+test("SQLite foreign key enforcement is enabled and rejects orphan tenant records", () => {
+  withDatabase((db) => {
+    assert.equal(db.pragma("foreign_keys", { simple: true }), 1);
+    assert.throws(() => db.prepare(
+      "INSERT INTO memories (id, orgId, projectId, userId, type, content) VALUES (?, ?, ?, ?, ?, ?)"
+    ).run("orphan-memory", "missing-org", "missing-project", "missing-user", "note", "must reject"));
+    assert.throws(() => db.prepare(
+      "INSERT INTO audit (id, orgId, projectId, userId, action) VALUES (?, ?, ?, ?, ?)"
+    ).run("orphan-audit", "missing-org", "missing-project", "missing-user", "must.reject"));
+    assert.equal(db.prepare("SELECT COUNT(*) AS count FROM memories").get().count, 0);
+    assert.equal(db.prepare("SELECT COUNT(*) AS count FROM audit").get().count, 0);
+  });
+});
+
 test("STDIO identity is resolved against real SQLite rows and actual persisted role", () => {
   withDatabase((db) => {
     const context = resolveStdioContext(db, {
