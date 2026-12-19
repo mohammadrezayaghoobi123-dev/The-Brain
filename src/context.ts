@@ -27,3 +27,12 @@ export function requireAdmin(ctx: RequestContext) {
     throw err;
   }
 }
+
+/** Mutating memory and audit operations are unavailable to read-only viewers. */
+export function requireWrite(ctx: RequestContext) {
+  if (ctx.role === "viewer") {
+    const err: any = new Error("Write access required");
+    err.status = 403;
+    throw err;
+  }
+}
