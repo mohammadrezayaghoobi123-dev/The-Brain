@@ -46,6 +46,25 @@ test("Brain entry create persists and returns the complete contract shape", () =
   });
 });
 
+test("caller-supplied source.user_id never changes the authenticated service owner", () => {
+  withTools((tools, _dbPath, db) => {
+    const forgedActorEntry = {
+      ...entry,
+      source: { ...entry.source, user_id: "forged-admin-user" },
+    };
+    const saved = tools.brain_entry_create(ctx, forgedActorEntry).entry;
+    const persisted = db.prepare(
+      "SELECT userId, sourceJson FROM memories WHERE id = ?",
+    ).get(saved.id) as { userId: string; sourceJson: string };
+
+    // The database owner is the server-authenticated service principal.
+    assert.equal(persisted.userId, ctx.userId);
+    // source.user_id is retained only as caller-supplied provenance, not identity.
+    assert.equal(JSON.parse(persisted.sourceJson).user_id, "forged-admin-user");
+    assert.equal(saved.source.user_id, "forged-admin-user");
+  });
+});
+
 test("idempotency replays the original response and persists only one memory", () => {
   withTools((tools) => {
     const first = tools.brain_entry_create(ctx, entry, "retry-key-1");
