@@ -1,6 +1,6 @@
 import express, { type Response } from "express";
 import dotenv from "dotenv";
-import { openDb } from "./db.js";
+import { openDb, provisionServicePrincipal } from "./db.js";
 import {
   createServiceAuthMiddleware,
   createServicePrincipalConfig,
@@ -17,6 +17,9 @@ const SQLITE_PATH = process.env.SQLITE_PATH ?? "./data/brain.sqlite";
 const servicePrincipal = createServicePrincipalConfig();
 
 const db = openDb(SQLITE_PATH);
+// Provisioning is transactional and fails startup on identity collisions.
+// An invalid/missing auth configuration still leaves only public health available.
+if (servicePrincipal) provisionServicePrincipal(db, servicePrincipal.context);
 const tools = createTools(db);
 
 const app = express();

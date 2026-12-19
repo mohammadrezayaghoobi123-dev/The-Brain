@@ -1,6 +1,7 @@
 import Database from "better-sqlite3";
 import fs from "node:fs";
 import path from "node:path";
+import type { RequestContext } from "./context.js";
 
 export type DB = Database.Database;
 
@@ -8,9 +9,65 @@ export function openDb(sqlitePath: string): DB {
   const abs = path.isAbsolute(sqlitePath) ? sqlitePath : path.join(process.cwd(), sqlitePath);
   fs.mkdirSync(path.dirname(abs), { recursive: true });
   const db = new Database(abs);
+  db.pragma("foreign_keys = ON");
   db.pragma("journal_mode = WAL");
   migrate(db);
   return db;
+}
+
+/**
+ * Provision the configured HTTP service principal without ever borrowing a
+ * seeded human administrator. Existing identifiers are accepted only when
+ * their tenant relationships and service role match exactly.
+ */
+export function provisionServicePrincipal(
+  db: DB,
+  context: Pick<RequestContext, "orgId" | "userId" | "projectId">,
+): void {
+  const provision = db.transaction(() => {
+    const org = db.prepare("SELECT id FROM orgs WHERE id = ?").get(context.orgId) as
+      | { id: string }
+      | undefined;
+    if (!org) {
+      db.prepare("INSERT INTO orgs (id, name) VALUES (?, ?)").run(
+        context.orgId,
+        `Service organization ${context.orgId}`,
+      );
+    }
+
+    const user = db.prepare("SELECT id, orgId, role FROM users WHERE id = ?").get(context.userId) as
+      | { id: string; orgId: string; role: string }
+      | undefined;
+    if (user) {
+      if (user.orgId !== context.orgId || user.role !== "service") {
+        throw new Error("Configured service user conflicts with an existing non-service identity");
+      }
+    } else {
+      db.prepare("INSERT INTO users (id, orgId, email, role) VALUES (?, ?, ?, ?)").run(
+        context.userId,
+        context.orgId,
+        `service+${encodeURIComponent(context.userId)}@service.invalid`,
+        "service",
+      );
+    }
+
+    const project = db.prepare("SELECT id, orgId FROM projects WHERE id = ?").get(context.projectId) as
+      | { id: string; orgId: string }
+      | undefined;
+    if (project) {
+      if (project.orgId !== context.orgId) {
+        throw new Error("Configured service project belongs to a different organization");
+      }
+    } else {
+      db.prepare("INSERT INTO projects (id, orgId, name) VALUES (?, ?, ?)").run(
+        context.projectId,
+        context.orgId,
+        `Service project ${context.projectId}`,
+      );
+    }
+  });
+
+  provision.immediate();
 }
 
 function migrate(db: DB) {

@@ -4,8 +4,8 @@ export interface NormalizedHttpError {
 }
 
 /**
- * Preserve the legacy 400 response for untyped tool errors while preventing
- * internal exception messages from crossing the HTTP boundary.
+ * Map known client validation/authorization errors to 4xx responses.
+ * Unknown exceptions are server faults and must not be mislabeled as 400.
  */
 export function normalizeHttpError(error: unknown): NormalizedHttpError {
   const candidate = error as { status?: unknown; name?: unknown; message?: unknown } | null;
@@ -30,5 +30,5 @@ export function normalizeHttpError(error: unknown): NormalizedHttpError {
     return { status: 400, message: "Invalid request" };
   }
 
-  return { status: 400, message: "Request failed" };
+  return { status: 500, message: "Internal server error" };
 }
