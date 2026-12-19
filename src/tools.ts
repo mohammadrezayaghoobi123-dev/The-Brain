@@ -611,6 +611,7 @@ export function createTools(db: DB) {
     audit_log,
     audit_list,
     brain_entry_create,
+    brain_operation_resolve,
     brain_entry_search,
     brain_entry_recent,
     brain_entry_stats,
