@@ -4,7 +4,7 @@ import { z } from "zod";
 export const RequestContextSchema = z.object({
   orgId: z.string().min(1),
   userId: z.string().min(1),
-  role: z.string().min(1),
+  role: z.enum(["admin", "user", "viewer"]),
   projectId: z.string().min(1)
 });
 
