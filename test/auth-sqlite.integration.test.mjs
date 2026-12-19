@@ -39,6 +39,28 @@ test("empty database initialization never creates a default organization or admi
   }
 });
 
+test("SQLite schema migration is repeatable and preserves provisioned data", () => {
+  const directory = mkdtempSync(join(tmpdir(), "the-brain-migration-repeat-"));
+  const path = join(directory, "repeat.sqlite");
+  let db = openDb(path);
+  try {
+    db.prepare("INSERT INTO orgs (id, name) VALUES (?, ?)").run("org-persist", "Persisted Organization");
+    db.prepare("INSERT INTO users (id, orgId, email, role) VALUES (?, ?, ?, ?)").run("user-persist", "org-persist", "persist@example.test", "user");
+    db.prepare("INSERT INTO projects (id, orgId, name) VALUES (?, ?, ?)").run("project-persist", "org-persist", "Persisted Project");
+  } finally {
+    db.close();
+  }
+  db = openDb(path);
+  try {
+    assert.equal(db.prepare("SELECT COUNT(*) AS count FROM users WHERE id = ?").get("user-persist").count, 1);
+    assert.equal(db.pragma("foreign_keys", { simple: true }), 1);
+    assert.equal(db.prepare("SELECT COUNT(*) AS count FROM sqlite_master WHERE type = 'trigger' AND name LIKE 'trg_%_tenant_guard_%'").get().count, 4);
+  } finally {
+    db.close();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
 test("SQLite foreign key enforcement is enabled and rejects orphan tenant records", () => {
   withDatabase((db) => {
     assert.equal(db.pragma("foreign_keys", { simple: true }), 1);
