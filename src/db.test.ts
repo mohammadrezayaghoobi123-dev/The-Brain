@@ -230,3 +230,35 @@ test("audit append-only guard blocks INSERT OR REPLACE from replacing an existin
     }
   });
 });
+
+
+test("audit schema blocks replacement from SQLite connections with default trigger settings", () => {
+  withTempDb((file) => {
+    const appDb = openDb(file);
+    appDb.prepare("INSERT INTO orgs(id,name) VALUES (?,?)").run("org-a", "A");
+    appDb.prepare("INSERT INTO users(id,orgId,email,role) VALUES (?,?,?,?)")
+      .run("user-a", "org-a", "a@example.invalid", "service");
+    appDb.prepare("INSERT INTO projects(id,orgId,name) VALUES (?,?,?)")
+      .run("project-a", "org-a", "A");
+    appDb.prepare("INSERT INTO audit (id,orgId,projectId,userId,action,metaJson) VALUES (?,?,?,?,?,?)")
+      .run("audit-a", "org-a", "project-a", "user-a", "memory.deleted", '{"memoryId":"original"}');
+    appDb.close();
+
+    const externalDb = new Database(file);
+    try {
+      assert.equal(externalDb.pragma("recursive_triggers", { simple: true }), 0);
+      assert.throws(() => externalDb.prepare(
+        "INSERT OR REPLACE INTO audit (id,orgId,projectId,userId,action,metaJson) VALUES (?,?,?,?,?,?)",
+      ).run("audit-a", "org-a", "project-a", "user-a", "client.reported", '{"forged":true}'), /append-only/i);
+
+      const row = externalDb.prepare("SELECT action, metaJson FROM audit WHERE id = ?").get("audit-a") as {
+        action: string;
+        metaJson: string;
+      };
+      assert.equal(row.action, "memory.deleted");
+      assert.equal(row.metaJson, '{"memoryId":"original"}');
+    } finally {
+      externalDb.close();
+    }
+  });
+});
