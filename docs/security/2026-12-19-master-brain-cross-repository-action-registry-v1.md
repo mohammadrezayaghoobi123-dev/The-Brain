@@ -339,7 +339,7 @@ The following are explicit blockers, not assumptions:
 - Backend challenge/replay storage sharing the authoritative transaction with protected operations;
 - revocation SLO, clock skew, and maximum receipt lifetime.
 
-The contract is design-only. No private key, signer, JWKS endpoint, challenge store, verifier, Directory issuance endpoint, or Backend Actor runtime is implemented. Actor routes remain disabled until the complete cross-repository chain passes adversarial tests.
+The contract remains a candidate design. Backend Draft PR #7 now implements a pure ES256 receipt verifier and adversarial test vectors only; latest head `58c1b4ddd1f34aa01dc0ae5602a1da2c7900a713` passed Node 22/24 CI run `50415194248` with 46/46 tests and npm audit 0 vulnerabilities, and independent review has zero open findings. No private key, signer, JWKS endpoint, challenge store, replay-consumption transaction, Directory issuance endpoint, or Backend Actor runtime is implemented. Actor routes remain disabled until the complete cross-repository chain passes adversarial tests.
 
 ## 19. Current security scan disposition
 
