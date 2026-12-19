@@ -36,3 +36,7 @@ export function requireWrite(ctx: RequestContext) {
     throw err;
   }
 }
+
+export function isRequestRole(role: string): role is RequestContext["role"] {
+  return role === "admin" || role === "user" || role === "viewer";
+}
