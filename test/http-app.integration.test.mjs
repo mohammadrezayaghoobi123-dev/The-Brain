@@ -31,6 +31,9 @@ function makeToken(overrides = {}) {
 async function withHttpApp(run) {
   const directory = mkdtempSync(join(tmpdir(), "the-brain-http-app-"));
   const db = openDb(join(directory, "http.sqlite"));
+  db.prepare("INSERT INTO orgs (id, name) VALUES (?, ?)").run("org-001", "Organization A");
+  db.prepare("INSERT INTO users (id, orgId, email, role) VALUES (?, ?, ?, ?)").run("user-admin-001", "org-001", "admin@example.test", "admin");
+  db.prepare("INSERT INTO projects (id, orgId, name) VALUES (?, ?, ?)").run("proj-001", "org-001", "Project A");
   db.prepare("INSERT INTO orgs (id, name) VALUES (?, ?)").run("org-b", "Organization B");
   db.prepare("INSERT INTO users (id, orgId, email, role) VALUES (?, ?, ?, ?)").run("user-regular", "org-b", "regular@example.test", "user");
   db.prepare("INSERT INTO projects (id, orgId, name) VALUES (?, ?, ?)").run("project-b", "org-b", "Project B");
