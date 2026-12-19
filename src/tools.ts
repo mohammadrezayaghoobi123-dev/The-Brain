@@ -308,6 +308,53 @@ export function createTools(db: DB) {
     return create.immediate();
   };
 
+  const brain_operation_resolve = (ctx: RequestContext, input: unknown) => {
+    const schema = z.object({
+      operationId: z.string().min(1).max(255).regex(/^[\x21-\x7E]+$/),
+    }).strict();
+    const { operationId } = schema.parse(input);
+
+    const receipt = db.prepare(`
+      SELECT responseStatus, responseJson
+      FROM idempotency_records
+      WHERE orgId = ? AND projectId = ? AND operation = ? AND idempotencyKey = ?
+    `).get(ctx.orgId, ctx.projectId, "brain.entries.create", operationId) as {
+      responseStatus: 200 | 201;
+      responseJson: string;
+    } | undefined;
+
+    if (!receipt) return { found: false as const };
+
+    const entry = JSON.parse(receipt.responseJson) as BrainEntry;
+    const persisted = db.prepare(`
+      SELECT deletedAt FROM memories
+      WHERE id = ? AND orgId = ? AND projectId = ?
+    `).get(entry.id, ctx.orgId, ctx.projectId) as {
+      deletedAt: string | null;
+    } | undefined;
+
+    if (!persisted) {
+      throw new RouteError(
+        409,
+        "IDEMPOTENCY_RESULT_UNAVAILABLE",
+        "The original idempotent result is no longer available",
+      );
+    }
+    if (persisted.deletedAt !== null) {
+      throw new RouteError(
+        409,
+        "IDEMPOTENCY_RESULT_TOMBSTONED",
+        "The original idempotent result was deleted and cannot be reconciled as an active save",
+      );
+    }
+
+    return {
+      found: true as const,
+      entry,
+      status: receipt.responseStatus,
+    };
+  };
+
   const brain_entry_search = (ctx: RequestContext, input: unknown) => {
     const schema = z.object({
       q: z.string().trim().min(1).max(500),
@@ -564,6 +611,7 @@ export function createTools(db: DB) {
     audit_log,
     audit_list,
     brain_entry_create,
+    brain_operation_resolve,
     brain_entry_search,
     brain_entry_recent,
     brain_entry_stats,

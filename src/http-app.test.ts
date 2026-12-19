@@ -57,6 +57,29 @@ test("health routes are public and reveal no service identity", async () => {
   });
 });
 
+test("authenticated identity exposes only the fixed Backend scope and ignores caller identity headers", async () => {
+  await withServer(async (baseUrl) => {
+    const unauthorized = await fetch(baseUrl + "/api/brain/identity");
+    assert.equal(unauthorized.status, 401);
+
+    const response = await fetch(baseUrl + "/api/brain/identity", {
+      headers: {
+        Authorization: `Bearer ${principal.apiToken}`,
+        "x-org-id": "attacker-org",
+        "x-project-id": "attacker-project",
+        "x-user-role": "admin",
+      },
+    });
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), {
+      identityVersion: 1,
+      orgId: "org-a",
+      projectId: "project-a",
+      role: "service",
+    });
+  });
+});
+
 test("Brain entries require bearer auth and return complete records", async () => {
   await withServer(async (baseUrl) => {
     const denied = await fetch(baseUrl + "/api/brain/entries", {
@@ -99,6 +122,71 @@ test("HTTP receiver replays idempotent response and rejects key reuse with anoth
     const conflict = await send({ ...payload, content: "different" });
     assert.equal(conflict.status, 409);
     assert.equal((await conflict.json() as { code: string }).code, "IDEMPOTENCY_KEY_REUSED");
+  });
+});
+
+test("operation reconciliation is tenant-scoped, read-only, and respects tombstones", async () => {
+  await withServer(async (baseUrl) => {
+    const headers = {
+      Authorization: `Bearer ${principal.apiToken}`,
+      "Content-Type": "application/json",
+    };
+    const operationId = "auto-memory-reconcile-operation-001";
+    const created = await fetch(baseUrl + "/api/brain/entries", {
+      method: "POST",
+      headers: { ...headers, "Idempotency-Key": operationId },
+      body: JSON.stringify(payload),
+    });
+    assert.equal(created.status, 201);
+    const expected = await created.json() as { id: string; content: string };
+
+    const unauthorized = await fetch(baseUrl + "/api/brain/operations/resolve", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ operationId }),
+    });
+    assert.equal(unauthorized.status, 401);
+
+    const missing = await fetch(baseUrl + "/api/brain/operations/resolve", {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ operationId: "operation-that-does-not-exist" }),
+    });
+    assert.equal(missing.status, 200);
+    assert.deepEqual(await missing.json(), { found: false });
+
+    const resolved = await fetch(baseUrl + "/api/brain/operations/resolve", {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ operationId }),
+    });
+    assert.equal(resolved.status, 200);
+    const resolvedBody = await resolved.json() as {
+      found: boolean;
+      entry: { id: string; content: string };
+      status: number;
+    };
+    assert.equal(resolvedBody.found, true);
+    assert.equal(resolvedBody.entry.id, expected.id);
+    assert.equal(resolvedBody.entry.content, expected.content);
+    assert.equal(resolvedBody.status, 201);
+
+    const deleted = await fetch(baseUrl + `/api/brain/entries/${expected.id}`, {
+      method: "DELETE",
+      headers,
+    });
+    assert.equal(deleted.status, 200);
+
+    const tombstoned = await fetch(baseUrl + "/api/brain/operations/resolve", {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ operationId }),
+    });
+    assert.equal(tombstoned.status, 409);
+    assert.equal(
+      (await tombstoned.json() as { code: string }).code,
+      "IDEMPOTENCY_RESULT_TOMBSTONED",
+    );
   });
 });
 

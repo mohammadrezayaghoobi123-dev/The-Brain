@@ -174,11 +174,27 @@ The Backend exposes the additive Hub-compatible API under `/api/brain/*` while r
 | Method | Endpoint | Behavior |
 |---|---|---|
 | GET | `/api/brain/health` | Public health; no identity data |
+| GET | `/api/brain/identity` | Authenticated fixed service scope (`identityVersion`, `orgId`, `projectId`, `role`); caller identity headers are ignored |
 | POST | `/api/brain/entries` | Full BrainEntry persistence with durable receiver-side Idempotency-Key |
 | GET | `/api/brain/search` | Keyword search with exact type and AND tag filters |
 | GET | `/api/brain/recent` | Direct BrainEntry array |
 | GET | `/api/brain/stats` | Hub-compatible stats fields |
 | DELETE | `/api/brain/entries/:id` | Audited soft delete |
+
+### Authenticated service identity contract
+
+`GET /api/brain/identity` requires the same Bearer service credential and provisioned service principal as all other `/api/*` routes. It returns only the deployment-configured scope:
+
+```json
+{
+  "identityVersion": 1,
+  "orgId": "<configured-org-id>",
+  "projectId": "<configured-project-id>",
+  "role": "service"
+}
+```
+
+The response is derived from the server-side `ServicePrincipalConfig` after authentication and provisioning checks. Caller-supplied `x-org-id`, `x-project-id`, `x-user-id`, and `x-user-role` headers are not identity inputs and cannot alter the returned scope. This endpoint identifies the configured service scope; it does not add end-user authentication or authorize cross-tenant access.
 
 Contract v1.2 currently supports **keyword** search only. Requests for `semantic` or `hybrid` return HTTP 501 with `UNSUPPORTED_SEARCH_MODE`; these modes must not be advertised as available until a real search engine is implemented.
 
