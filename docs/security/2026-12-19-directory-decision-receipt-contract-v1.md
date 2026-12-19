@@ -135,7 +135,7 @@ Inspection of the exact Backend PR #2 candidate branch `feature/backend-hub-cont
 - `src/http.ts` creates one `better-sqlite3` connection via `openDb(SQLITE_PATH)` and starts one Node HTTP server bound to `127.0.0.1`.
 - `src/db.ts` enables SQLite WAL and a 5-second busy timeout. Its durable idempotency table is local SQLite state; WAL/busy_timeout do not establish a cross-host transaction or shared replay authority.
 - `.env.example` defaults `SQLITE_PATH=./data/brain.sqlite`; the path is configurable but no shared-volume, multi-writer, distributed database, or replica-coordination contract is present in the inspected source/configuration.
-- The source therefore proves a single-process, loopback HTTP deployment model for this candidate. It does **not** prove the actual deployed process count, host/volume durability, filesystem semantics, backup/restore behavior, or whether an external supervisor starts multiple copies. Those deployment facts remain **UNKNOWN**.
+- The source proves that each invocation of this entrypoint opens one local SQLite connection and starts one loopback-bound HTTP server. It does **not** prove that the deployed system runs only one process or one host; process count, supervisor behavior, host/volume durability, filesystem semantics, and backup/restore behavior remain **UNKNOWN**.
 
 ### Directory source topology (verified)
 
