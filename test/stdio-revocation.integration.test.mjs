@@ -87,7 +87,7 @@ test("long-lived STDIO process revalidates membership after revocation", async (
 
   child.stdin.write(JSON.stringify({
     jsonrpc: "2.0", id: 3, method: "tools/call",
-    params: { name: "project_create", arguments: { name: "after-role-downgrade-must-fail" } }
+    params: { name: "project_member_grant", arguments: { userId: "user-test-admin" } }
   }) + "\n");
   const roleDenied = await nextResponse();
   assert.equal(roleDenied.id, 3);
