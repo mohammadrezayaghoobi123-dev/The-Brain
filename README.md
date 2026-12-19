@@ -119,6 +119,7 @@ The same policy is enforced in the shared tool layer, so HTTP and STDIO cannot d
 - CORS uses exact origin matching and never enables credentials.
 - The service verifies JWT signature, issuer, audience, expiry, not-before, and issued-at bounds.
 - User role and organization are database-derived; project ownership is currently enforced by organization equality.
-- SQLite foreign-key enforcement is explicitly enabled on every application connection; orphan memory/audit/user/project references are rejected.
+- SQLite foreign-key enforcement is explicitly enabled on every application connection; orphan references are rejected.
+- Database triggers reject memory/audit inserts or ownership updates where the row organization does not match both the referenced user's and project's organization.
 - Database initialization creates schema only; no default admin or tenant is seeded.
 - This repository does not implement trusted token issuance, key rotation/JWKS, per-project membership beyond organization ownership, TLS termination, or remote deployment.
