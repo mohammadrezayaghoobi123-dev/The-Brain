@@ -151,3 +151,14 @@ Inspection of the exact Backend PR #2 candidate branch `feature/backend-hub-cont
 4. Before any implementation, obtain deployment evidence for process count, host/container model, persistent volume, SQLite filesystem guarantees, failover/restart behavior, and the exact Backend-to-Directory transport. Then run concurrent redemption and process-restart tests against that topology.
 
 **Evidence disposition:** source-level topology = provisionally established; deployed topology and authenticated cross-runtime transport = unknown. No production architecture decision is inferred from source files alone.
+
+
+### Deployment discoverability and network reachability correction
+
+A second source inspection of the complete PR #2 candidate tree found no checked-in deployment manifest or process supervisor configuration among the repository files (including no Dockerfile, Compose file, Fly/Render/Railway manifest, Procfile, or Wrangler config). This is a bounded repository observation, not proof that no external deployment configuration exists.
+
+The HTTP entrypoint explicitly binds to `127.0.0.1`, not `0.0.0.0` or a public interface. Consequently, a remote Cloudflare Worker cannot reach this listener directly over the network. Any reverse proxy, local tunnel, private network, sidecar, or host-level forwarding path would be external to the inspected repository and remains **UNKNOWN**. The README's local HTTP quick-start does not establish remote reachability.
+
+The default `SQLITE_PATH=./data/brain.sqlite` and the single `openDb()` invocation establish the candidate's local-file persistence model only. SQLite WAL and `busy_timeout=5000` do not establish safe multi-host shared-volume semantics, cross-process failover, or a distributed transaction boundary. Existing receiver-side idempotency is scoped by a database uniqueness constraint, but this alone is not evidence that future receipt challenge consumption, replay claims, protected operations and audit writes share a proven deployment-wide transaction.
+
+**Required evidence before transport or replay implementation:** identify the actual process supervisor and deployment manifest; record listener/proxy topology and TLS termination; identify the persistent volume and filesystem/locking guarantees; establish restart/backup/restore and single-writer behavior; and prove the Worker-to-Backend workload-authenticated path end-to-end in a disposable environment. Until then, no public bind change, proxy assumption, shared-volume claim, or Actor route is authorized.
