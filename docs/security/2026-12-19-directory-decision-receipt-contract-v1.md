@@ -120,7 +120,7 @@ The cross-repository suite MUST prove:
 - SonarQube re-analysis after the test-fixture refactor reported Quality Gate PASSED; the prior 10.4% duplication failure was cleared.
 - Worker PR #750 latest full-history scan run `50414802810` failed on 17 historical `generic-api-key` matches after scanning 10,723 commits. Merge-resolution coverage was 242/242 eligible (0 unsupported, 0 unscanned). The exact 17 commit/path/rule identities match the immediately prior PR #750 run `50409502178`; this is not a clean full-history result.
 - Backend PR #3 remains documentation/registry-only. Follow-on Draft PR #7 adds a pure ES256 verifier module and adversarial tests, but no challenge store, replay consumption, HTTP route or Actor runtime.
-- PR #7 prior head `c7298b16b4df6f8125029574209786f07d0dc6fd` passed Node 22/24 CI run `50414917692`: 45/45 tests and npm audit 0 vulnerabilities on both runtimes. Current head `58c1b4ddd1f34aa01dc0ae5602a1da2c7900a713` adds duplicate-JSON-member tests and has exact-head CI run `50415194248` in progress.
+- PR #7 prior head `c7298b16b4df6f8125029574209786f07d0dc6fd` passed Node 22/24 CI run `50414917692`: 45/45 tests and npm audit 0 vulnerabilities on both runtimes. Current head `58c1b4ddd1f34aa01dc0ae5602a1da2c7900a713` adds duplicate-JSON-member tests and passed exact-head CI run `50415194248`: 46/46 tests, zero failures and npm audit 0 vulnerabilities on both Node 22 and Node 24. Independent review approved with zero open findings.
 - No live signer, secret, Access application, key binding, deployment or Production change exists.
 
 **Disposition: CANDIDATE / DESIGN ONLY. Actor routes remain disabled.**
