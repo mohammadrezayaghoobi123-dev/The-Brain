@@ -222,8 +222,18 @@ export function createTools(db: DB) {
           if (existing.requestHash !== hash) {
             throw new RouteError(409, "IDEMPOTENCY_KEY_REUSED", "Idempotency-Key was already used with a different request");
           }
+          const previousEntry = JSON.parse(existing.responseJson) as BrainEntry;
+          const activeRow = db.prepare("SELECT deletedAt FROM memories WHERE id = ? AND orgId = ? AND projectId = ?")
+            .get(previousEntry.id, ctx.orgId, ctx.projectId) as { deletedAt: string | null } | undefined;
+          if (!activeRow || activeRow.deletedAt !== null) {
+            throw new RouteError(
+              410,
+              "IDEMPOTENCY_RESULT_INACTIVE",
+              "The original idempotent result is no longer active; a new Idempotency-Key is required",
+            );
+          }
           return {
-            entry: JSON.parse(existing.responseJson) as BrainEntry,
+            entry: previousEntry,
             status: existing.responseStatus,
             replayed: true,
           };
