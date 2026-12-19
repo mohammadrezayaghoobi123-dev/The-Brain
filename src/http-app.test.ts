@@ -300,7 +300,7 @@ test("authenticated identity exposes only the fixed Backend scope and ignores ca
 });
 
 test("operation reconciliation is tenant-scoped, read-only, and respects tombstones", async () => {
-  await withServer(async (baseUrl) => {
+  await withServer(async (baseUrl, db) => {
     const headers = {
       Authorization: `Bearer ${principal.apiToken}`,
       "Content-Type": "application/json",
@@ -314,53 +314,128 @@ test("operation reconciliation is tenant-scoped, read-only, and respects tombsto
     assert.equal(created.status, 201);
     const expected = await created.json() as { id: string; content: string };
 
-    const unauthorized = await fetch(baseUrl + "/api/brain/operations/resolve", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ operationId }),
-    });
-    assert.equal(unauthorized.status, 401);
+    // Provision two additional authenticated scopes in the same database:
+    // same organization/different project, and different organization/project.
+    db.prepare("INSERT INTO users(id,orgId,email,role) VALUES (?,?,?,?)")
+      .run("user-a2", "org-a", "a2@example.invalid", "service");
+    db.prepare("INSERT INTO projects(id,orgId,name) VALUES (?,?,?)")
+      .run("project-a2", "org-a", "A2");
+    db.prepare("INSERT INTO orgs(id,name) VALUES (?,?)").run("org-b", "B");
+    db.prepare("INSERT INTO users(id,orgId,email,role) VALUES (?,?,?,?)")
+      .run("user-b", "org-b", "b@example.invalid", "service");
+    db.prepare("INSERT INTO projects(id,orgId,name) VALUES (?,?,?)")
+      .run("project-b", "org-b", "B");
 
-    const missing = await fetch(baseUrl + "/api/brain/operations/resolve", {
-      method: "POST",
-      headers,
-      body: JSON.stringify({ operationId: "operation-that-does-not-exist" }),
-    });
-    assert.equal(missing.status, 200);
-    assert.deepEqual(await missing.json(), { found: false });
-
-    const resolved = await fetch(baseUrl + "/api/brain/operations/resolve", {
-      method: "POST",
-      headers,
-      body: JSON.stringify({ operationId }),
-    });
-    assert.equal(resolved.status, 200);
-    const resolvedBody = await resolved.json() as {
-      found: boolean;
-      entry: { id: string; content: string };
-      status: number;
+    const listenAs = async (configuredPrincipal: ServicePrincipalConfig) => {
+      const server = createHttpApp(db, configuredPrincipal).listen(0, "127.0.0.1");
+      await once(server, "listening");
+      const address = server.address() as AddressInfo;
+      return { server, baseUrl: `http://127.0.0.1:${address.port}` };
     };
-    assert.equal(resolvedBody.found, true);
-    assert.equal(resolvedBody.entry.id, expected.id);
-    assert.equal(resolvedBody.entry.content, expected.content);
-    assert.equal(resolvedBody.status, 201);
+    const projectPrincipal: ServicePrincipalConfig = {
+      apiToken: "c".repeat(48),
+      context: { orgId: "org-a", userId: "user-a2", role: "service", projectId: "project-a2" },
+    };
+    const otherOrgPrincipal: ServicePrincipalConfig = {
+      apiToken: "b".repeat(48),
+      context: { orgId: "org-b", userId: "user-b", role: "service", projectId: "project-b" },
+    };
+    const projectServer = await listenAs(projectPrincipal);
+    const otherOrgServer = await listenAs(otherOrgPrincipal);
 
-    const deleted = await fetch(baseUrl + `/api/brain/entries/${expected.id}`, {
-      method: "DELETE",
-      headers,
+    const snapshot = () => ({
+      memories: db.prepare("SELECT * FROM memories ORDER BY id").all(),
+      receipts: db.prepare("SELECT * FROM idempotency_records ORDER BY id").all(),
+      audit: db.prepare("SELECT * FROM audit ORDER BY id").all(),
     });
-    assert.equal(deleted.status, 200);
 
-    const tombstoned = await fetch(baseUrl + "/api/brain/operations/resolve", {
-      method: "POST",
-      headers,
-      body: JSON.stringify({ operationId }),
-    });
-    assert.equal(tombstoned.status, 409);
-    assert.equal(
-      (await tombstoned.json() as { code: string }).code,
-      "IDEMPOTENCY_RESULT_TOMBSTONED",
-    );
+    try {
+      const unauthorized = await fetch(baseUrl + "/api/brain/operations/resolve", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ operationId }),
+      });
+      assert.equal(unauthorized.status, 401);
+
+      const beforeResolve = snapshot();
+
+      const missing = await fetch(baseUrl + "/api/brain/operations/resolve", {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ operationId: "operation-that-does-not-exist" }),
+      });
+      assert.equal(missing.status, 200);
+      assert.deepEqual(await missing.json(), { found: false });
+
+      const resolved = await fetch(baseUrl + "/api/brain/operations/resolve", {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ operationId }),
+      });
+      assert.equal(resolved.status, 200);
+      const resolvedBody = await resolved.json() as {
+        found: boolean;
+        entry: { id: string; content: string };
+        status: number;
+      };
+      assert.equal(resolvedBody.found, true);
+      assert.equal(resolvedBody.entry.id, expected.id);
+      assert.equal(resolvedBody.entry.content, expected.content);
+      assert.equal(resolvedBody.status, 201);
+
+      // Same org but another project must not see the receipt.
+      const crossProject = await fetch(projectServer.baseUrl + "/api/brain/operations/resolve", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${projectPrincipal.apiToken}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ operationId }),
+      });
+      assert.equal(crossProject.status, 200);
+      assert.deepEqual(await crossProject.json(), { found: false });
+
+      // Another org/project must not see the receipt either.
+      const crossTenant = await fetch(otherOrgServer.baseUrl + "/api/brain/operations/resolve", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${otherOrgPrincipal.apiToken}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ operationId }),
+      });
+      assert.equal(crossTenant.status, 200);
+      assert.deepEqual(await crossTenant.json(), { found: false });
+
+      // All resolver calls above are read-only: no memory, receipt, or audit
+      // row may be inserted, updated, deleted, or touched.
+      assert.deepEqual(snapshot(), beforeResolve);
+
+      const deleted = await fetch(baseUrl + `/api/brain/entries/${expected.id}`, {
+        method: "DELETE",
+        headers,
+      });
+      assert.equal(deleted.status, 200);
+
+      const beforeTombstoneResolve = snapshot();
+      const tombstoned = await fetch(baseUrl + "/api/brain/operations/resolve", {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ operationId }),
+      });
+      assert.equal(tombstoned.status, 409);
+      assert.equal(
+        (await tombstoned.json() as { code: string }).code,
+        "IDEMPOTENCY_RESULT_TOMBSTONED",
+      );
+      assert.deepEqual(snapshot(), beforeTombstoneResolve);
+    } finally {
+      await Promise.all([projectServer.server, otherOrgServer.server].map(server =>
+        new Promise<void>((resolve, reject) =>
+          server.close((error) => error ? reject(error) : resolve()),
+        ),
+      ));
+    }
   });
 });
 
