@@ -216,13 +216,13 @@ The resolver is read-only and does not create, mutate, delete, extend, or releas
 `POST /api/brain/operations/terminalize` requires the same Bearer service authentication and a strict `{ "operationId": "..." }` body. Unlike the read-only resolver, this endpoint is intentionally state-changing:
 
 - It runs under a SQLite `BEGIN IMMEDIATE` transaction, serializing against `brain.entries.create`.
-- If a verified active receipt already exists, it returns the original positive receipt (`found: true`) and does not create a fence.
-- If no receipt exists, it inserts a tenant-scoped, immutable operation fence and an audit event in the same transaction, then returns `{ "found": false, "terminalized": true, "fenceId": "...", "terminalizedAt": "..." }`.
+- If a verified active receipt already exists, it returns the original positive receipt (`found: true`) with the exact request `operationId` echoed and does not create a fence.
+- If no receipt exists, it inserts a tenant-scoped, immutable operation fence and an audit event in the same transaction, then returns `{ "operationId": "...", "found": false, "terminalized": true, "fenceId": "...", "terminalizedAt": "..." }`.
 - Repeated terminalization returns the same fence identity and timestamp.
 - Any later or delayed create using that exact operation ID and authenticated scope is rejected with HTTP 409 `IDEMPOTENCY_OPERATION_TERMINALIZED`. A database trigger enforces this even if an older application writer omits the application-level check.
 - If fence or audit persistence fails, the transaction rolls back and no terminalization is claimed.
 
-Fences are permanent and are not automatically expired or deleted. Callers must use unique, high-entropy operation IDs. A negative result from the read-only `/resolve` endpoint alone never authorizes release of an ambiguous Hub claim; only a successful terminalization response does.
+Fences are permanent and are not automatically expired or deleted. Both positive and negative responses echo the exact `operationId`; clients MUST compare it byte-for-byte with the requested ID before consuming any receipt or fence. Callers must use unique, high-entropy operation IDs. A negative result from the read-only `/resolve` endpoint alone never authorizes release of an ambiguous Hub claim; only a successful terminalization response does.
 
 Contract v1.2 currently supports **keyword** search only. Requests for `semantic` or `hybrid` return HTTP 501 with `UNSUPPORTED_SEARCH_MODE`; these modes must not be advertised as available until a real search engine is implemented.
 
