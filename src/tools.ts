@@ -401,7 +401,7 @@ export function createTools(db: DB) {
 
   const brain_operation_terminalize = (ctx: RequestContext, input: unknown) => {
     const schema = z.object({
-      operationId: z.string().min(1).max(255).regex(/^[\\x21-\\x7E]+$/),
+      operationId: z.string().min(1).max(255).regex(/^[\x21-\x7E]+$/),
     }).strict();
     const { operationId } = schema.parse(input);
     const operation = "brain.entries.create";

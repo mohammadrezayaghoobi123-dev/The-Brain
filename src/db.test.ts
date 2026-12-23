@@ -81,7 +81,7 @@ test("migration is idempotent across repeated opens", () => {
     first.close();
     const second = openDb(file);
     try {
-      assert.equal(second.pragma("user_version", { simple: true }), 4);
+      assert.equal(second.pragma("user_version", { simple: true }), 5);
       assert.equal((second.prepare("SELECT COUNT(*) AS count FROM idempotency_records").get() as { count: number }).count, 0);
     } finally {
       second.close();
@@ -246,7 +246,7 @@ test("audit schema blocks replacement from SQLite connections with default trigg
 
     const externalDb = new Database(file);
     try {
-      assert.equal(externalDb.pragma("user_version", { simple: true }), 4);
+      assert.equal(externalDb.pragma("user_version", { simple: true }), 5);
       assert.equal(externalDb.pragma("recursive_triggers", { simple: true }), 0);
       assert.throws(() => externalDb.prepare(
         "INSERT OR REPLACE INTO audit (id,orgId,projectId,userId,action,metaJson) VALUES (?,?,?,?,?,?)",
@@ -282,6 +282,18 @@ test("operation fences are tenant-scoped, append-only, and block late idempotenc
         INSERT INTO operation_fences (id,orgId,projectId,operation,idempotencyKey,createdAt)
         VALUES (?,?,?,?,?,?)
       `).run("fence-a", "org-a", "project-a", "brain.entries.create", "late-operation", "2026-12-23T00:00:00.000Z");
+
+      const fenceTriggers = new Set((db.prepare(
+        "SELECT name FROM sqlite_master WHERE type='trigger' AND name LIKE 'operation_fences_%'",
+      ).all() as Array<{ name: string }>).map((row) => row.name));
+      for (const name of [
+        "operation_fences_append_only_insert",
+        "operation_fences_append_only_update",
+        "operation_fences_append_only_delete",
+        "operation_fences_tenant_scope_insert",
+      ]) {
+        assert.ok(fenceTriggers.has(name), `missing trigger ${name}`);
+      }
 
       assert.throws(() => db.prepare(`
         INSERT INTO idempotency_records
