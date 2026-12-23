@@ -61,7 +61,7 @@ Commit only `src/db.test.ts` with message `test: cover operation fence identity 
 
 **Files:**
 - Modify: `src/db.ts`
-- Existing tests: `src/db.test.ts`
+- Modify: `src/db.test.ts` (update fresh-schema and existing-schema expectations from v6 to v7)
 
 **Interfaces:**
 - Consumes: existing `migrateToVersionSix(db)`, `CURRENT_SCHEMA_VERSION`, `migrate(db)`, `operation_fences(orgId, projectId, ...)`.
@@ -105,7 +105,7 @@ Expected: TypeScript build and every configured test file pass with exit code 0.
 
 - [ ] **Step 4: Commit the implementation**
 
-Commit only `src/db.ts` with message `fix: protect operation fence parent identities in schema v7`.
+Commit `src/db.ts` and the schema-version expectation updates in `src/db.test.ts` with message `fix: protect operation fence parent identities in schema v7`.
 
 ---
 
