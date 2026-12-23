@@ -426,8 +426,12 @@ test("schema v7 protects fenced project and organization identities from FK-off 
 
       assert.throws(() => external.prepare("DELETE FROM projects WHERE id='project-a'").run(), /operation fence protects project identity/i);
       assert.throws(() => external.prepare("UPDATE projects SET id='project-renamed' WHERE id='project-a'").run(), /operation fence protects project identity/i);
+      assert.throws(() => external.prepare("UPDATE projects SET id=NULL WHERE id='project-a'").run(), /operation fence protects project identity/i,
+        "a fenced project identity must not be nulled when foreign keys are disabled");
       assert.throws(() => external.prepare("DELETE FROM orgs WHERE id='org-a'").run(), /operation fence protects organization identity/i);
       assert.throws(() => external.prepare("UPDATE orgs SET id='org-renamed' WHERE id='org-a'").run(), /operation fence protects organization identity/i);
+      assert.throws(() => external.prepare("UPDATE orgs SET id=NULL WHERE id='org-a'").run(), /operation fence protects organization identity/i,
+        "a fenced organization identity must not be nulled when foreign keys are disabled");
 
       assert.throws(() => external.prepare(
         "INSERT OR REPLACE INTO projects(id,orgId,name) VALUES ('project-a','org-a','replacement')",
