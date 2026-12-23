@@ -384,14 +384,11 @@ function migrateToVersionFive(db: DB): void {
       )
       BEGIN SELECT RAISE(ABORT, 'operation terminalized'); END;
 
-      DROP TRIGGER IF EXISTS projects_tenant_scope_update;
-      CREATE TRIGGER projects_tenant_scope_update
+      CREATE TRIGGER IF NOT EXISTS operation_fences_project_scope_update
       BEFORE UPDATE OF orgId ON projects
-      WHEN NEW.orgId <> OLD.orgId AND (
-        EXISTS (SELECT 1 FROM memories m WHERE m.projectId = OLD.id AND m.orgId <> NEW.orgId)
-        OR EXISTS (SELECT 1 FROM audit a WHERE a.projectId = OLD.id AND a.orgId <> NEW.orgId)
-        OR EXISTS (SELECT 1 FROM idempotency_records r WHERE r.projectId = OLD.id AND r.orgId <> NEW.orgId)
-        OR EXISTS (SELECT 1 FROM operation_fences f WHERE f.projectId = OLD.id AND f.orgId <> NEW.orgId)
+      WHEN NEW.orgId <> OLD.orgId AND EXISTS (
+        SELECT 1 FROM operation_fences f
+        WHERE f.projectId = OLD.id AND f.orgId <> NEW.orgId
       )
       BEGIN SELECT RAISE(ABORT, 'tenant scope mismatch'); END;
     `);

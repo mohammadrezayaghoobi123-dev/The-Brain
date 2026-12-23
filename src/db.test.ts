@@ -291,6 +291,7 @@ test("operation fences are tenant-scoped, append-only, and block late idempotenc
         "operation_fences_append_only_update",
         "operation_fences_append_only_delete",
         "operation_fences_tenant_scope_insert",
+        "operation_fences_project_scope_update",
       ]) {
         assert.ok(fenceTriggers.has(name), `missing trigger ${name}`);
       }
