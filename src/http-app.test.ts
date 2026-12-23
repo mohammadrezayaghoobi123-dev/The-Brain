@@ -496,11 +496,13 @@ test("operation terminalization atomically fences a delayed create and is idempo
     });
     assert.equal(terminalized.status, 200);
     const first = await terminalized.json() as {
+      operationId: string;
       found: false;
       terminalized: true;
       fenceId: string;
       terminalizedAt: string;
     };
+    assert.equal(first.operationId, operationId);
     assert.equal(first.found, false);
     assert.equal(first.terminalized, true);
     assert.match(first.fenceId, /^[0-9a-f-]{36}$/i);
@@ -553,10 +555,12 @@ test("operation terminalization returns the existing verified receipt when creat
     });
     assert.equal(terminalized.status, 200);
     const result = await terminalized.json() as {
+      operationId: string;
       found: true;
       entry: { id: string; content: string };
       status: number;
     };
+    assert.equal(result.operationId, operationId);
     assert.equal(result.found, true);
     assert.equal(result.entry.id, expected.id);
     assert.equal(result.entry.content, expected.content);
@@ -701,6 +705,7 @@ test("concurrent create and terminalize across independent SQLite connections ha
     ]);
     const createBody = await createResponse.json() as { id?: string; code?: string };
     const terminalizeBody = await terminalizeResponse.json() as {
+      operationId: string;
       found: boolean;
       terminalized?: boolean;
       fenceId?: string;
@@ -709,6 +714,7 @@ test("concurrent create and terminalize across independent SQLite connections ha
     };
 
     assert.equal(terminalizeResponse.status, 200);
+    assert.equal(terminalizeBody.operationId, operationId);
     assert.ok(createResponse.status === 201 || createResponse.status === 409);
     const memoryCount = (dbA.prepare("SELECT COUNT(*) AS count FROM memories").get() as { count: number }).count;
     const receiptCount = (dbA.prepare("SELECT COUNT(*) AS count FROM idempotency_records").get() as { count: number }).count;
