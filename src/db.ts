@@ -388,7 +388,7 @@ function migrateToVersionFive(db: DB): void {
       BEFORE UPDATE OF orgId ON projects
       WHEN NEW.orgId <> OLD.orgId AND EXISTS (
         SELECT 1 FROM operation_fences f
-        WHERE f.projectId = OLD.id AND f.orgId <> NEW.orgId
+        WHERE f.projectId = OLD.id
       )
       BEGIN SELECT RAISE(ABORT, 'tenant scope mismatch'); END;
     `);
