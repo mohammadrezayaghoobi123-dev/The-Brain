@@ -551,3 +551,46 @@ test("schema v7 does not make project or organization identities immutable witho
     }
   });
 });
+
+
+test("schema v7 migration fails closed on a pre-existing reserved trigger name", () => {
+  withTempDb((file) => {
+    const seeded = openDb(file);
+    seeded.close();
+
+    const raw = new Database(file);
+    try {
+      raw.exec(`
+        DROP TRIGGER IF EXISTS projects_operation_fence_block_delete;
+        DROP TRIGGER IF EXISTS projects_operation_fence_block_identity_update;
+        DROP TRIGGER IF EXISTS projects_operation_fence_block_identity_insert;
+        DROP TRIGGER IF EXISTS orgs_operation_fence_block_delete;
+        DROP TRIGGER IF EXISTS orgs_operation_fence_block_identity_update;
+        DROP TRIGGER IF EXISTS orgs_operation_fence_block_identity_insert;
+        CREATE TRIGGER projects_operation_fence_block_delete
+        BEFORE DELETE ON projects
+        BEGIN SELECT RAISE(ABORT, 'untrusted pre-existing trigger'); END;
+      `);
+      raw.pragma("user_version = 6");
+    } finally {
+      raw.close();
+    }
+
+    assert.throws(() => openDb(file), /trigger projects_operation_fence_block_delete already exists/i);
+
+    const verify = new Database(file);
+    try {
+      assert.equal(verify.pragma("user_version", { simple: true }), 6);
+      const trigger = verify.prepare(
+        "SELECT sql FROM sqlite_master WHERE type='trigger' AND name='projects_operation_fence_block_delete'",
+      ).get() as { sql: string } | undefined;
+      assert.ok(trigger);
+      assert.match(trigger.sql, /untrusted pre-existing trigger/i);
+      assert.equal((verify.prepare(
+        "SELECT COUNT(*) AS count FROM sqlite_master WHERE type='trigger' AND name LIKE '%operation_fence_block_%'",
+      ).get() as { count: number }).count, 1);
+    } finally {
+      verify.close();
+    }
+  });
+});
