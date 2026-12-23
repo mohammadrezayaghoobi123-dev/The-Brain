@@ -37,7 +37,7 @@ test("fresh database receives versioned additive schema without implicit tenant 
   withTempDb((file) => {
     const db = openDb(file);
     try {
-      assert.equal(db.pragma("user_version", { simple: true }), 5);
+      assert.equal(db.pragma("user_version", { simple: true }), 6);
       assert.equal(db.pragma("foreign_keys", { simple: true }), 1);
       const columns = db.prepare("PRAGMA table_info(memories)").all() as Array<{ name: string }>;
       const names = new Set(columns.map((column) => column.name));
@@ -57,7 +57,7 @@ test("unversioned legacy database upgrades without losing existing rows", () => 
     createLegacyDatabase(file);
     const db = openDb(file);
     try {
-      assert.equal(db.pragma("user_version", { simple: true }), 5);
+      assert.equal(db.pragma("user_version", { simple: true }), 6);
       const row = db.prepare("SELECT id, content, tags, summary, sourceJson FROM memories WHERE id='memory-a'").get() as {
         id: string; content: string; tags: string; summary: string | null; sourceJson: string | null;
       };
@@ -81,7 +81,7 @@ test("migration is idempotent across repeated opens", () => {
     first.close();
     const second = openDb(file);
     try {
-      assert.equal(second.pragma("user_version", { simple: true }), 5);
+      assert.equal(second.pragma("user_version", { simple: true }), 6);
       assert.equal((second.prepare("SELECT COUNT(*) AS count FROM idempotency_records").get() as { count: number }).count, 0);
     } finally {
       second.close();
@@ -246,7 +246,7 @@ test("audit schema blocks replacement from SQLite connections with default trigg
 
     const externalDb = new Database(file);
     try {
-      assert.equal(externalDb.pragma("user_version", { simple: true }), 5);
+      assert.equal(externalDb.pragma("user_version", { simple: true }), 6);
       assert.equal(externalDb.pragma("recursive_triggers", { simple: true }), 0);
       assert.throws(() => externalDb.prepare(
         "INSERT OR REPLACE INTO audit (id,orgId,projectId,userId,action,metaJson) VALUES (?,?,?,?,?,?)",
@@ -287,6 +287,7 @@ test("operation fences are tenant-scoped, append-only, and block late idempotenc
         "SELECT name FROM sqlite_master WHERE type='trigger' AND name LIKE 'operation_fences_%'",
       ).all() as Array<{ name: string }>).map((row) => row.name));
       for (const name of [
+        "operation_fences_block_existing_receipt",
         "operation_fences_append_only_insert",
         "operation_fences_append_only_update",
         "operation_fences_append_only_delete",
@@ -302,6 +303,17 @@ test("operation fences are tenant-scoped, append-only, and block late idempotenc
         VALUES (?,?,?,?,?,?,?,?,?)
       `).run("receipt-late", "org-a", "project-a", "brain.entries.create", "late-operation", "hash", 201, "{}", "2026-12-23T00:00:01.000Z"), /operation terminalized/i, "late receipt insert must be blocked");
 
+      db.prepare(`
+        INSERT INTO idempotency_records
+          (id,orgId,projectId,operation,idempotencyKey,requestHash,responseStatus,responseJson,createdAt)
+        VALUES (?,?,?,?,?,?,?,?,?)
+      `).run("receipt-before-fence", "org-a", "project-a", "brain.entries.create", "already-committed", "hash", 201, "{}", "2026-12-23T00:00:00.000Z");
+      assert.throws(() => db.prepare(`
+        INSERT INTO operation_fences (id,orgId,projectId,operation,idempotencyKey,createdAt)
+        VALUES (?,?,?,?,?,?)
+      `).run("fence-after-receipt", "org-a", "project-a", "brain.entries.create", "already-committed", "2026-12-23T00:00:01.000Z"),
+      /operation already committed/i, "a fence must not coexist with an existing positive receipt");
+
       assert.throws(() => db.prepare(`
         INSERT INTO operation_fences (id,orgId,projectId,operation,idempotencyKey,createdAt)
         VALUES (?,?,?,?,?,?)
@@ -314,9 +326,46 @@ test("operation fences are tenant-scoped, append-only, and block late idempotenc
       assert.throws(() => db.prepare("UPDATE projects SET orgId='org-b' WHERE id='project-a'").run(), /tenant scope mismatch/i, "project scope change must be blocked after fencing");
 
       assert.equal((db.prepare("SELECT COUNT(*) AS count FROM operation_fences").get() as { count: number }).count, 1);
-      assert.equal((db.prepare("SELECT COUNT(*) AS count FROM idempotency_records").get() as { count: number }).count, 0);
+      assert.equal((db.prepare("SELECT COUNT(*) AS count FROM idempotency_records").get() as { count: number }).count, 1);
     } finally {
       db.close();
+    }
+  });
+});
+
+
+test("version-six migration fails closed when a legacy database already has both a receipt and fence", () => {
+  withTempDb((file) => {
+    const db = openDb(file);
+    try {
+      db.prepare("INSERT INTO orgs(id,name) VALUES (?,?)").run("org-a", "A");
+      db.prepare("INSERT INTO users(id,orgId,email,role) VALUES (?,?,?,?)")
+        .run("user-a", "org-a", "a@example.invalid", "service");
+      db.prepare("INSERT INTO projects(id,orgId,name) VALUES (?,?,?)")
+        .run("project-a", "org-a", "A");
+      db.exec("DROP TRIGGER operation_fences_block_existing_receipt");
+      db.prepare(`
+        INSERT INTO idempotency_records
+          (id,orgId,projectId,operation,idempotencyKey,requestHash,responseStatus,responseJson,createdAt)
+        VALUES (?,?,?,?,?,?,?,?,?)
+      `).run("legacy-receipt", "org-a", "project-a", "brain.entries.create", "conflicted-operation", "hash", 201, "{}", "2026-12-23T00:00:00.000Z");
+      db.prepare(`
+        INSERT INTO operation_fences (id,orgId,projectId,operation,idempotencyKey,createdAt)
+        VALUES (?,?,?,?,?,?)
+      `).run("legacy-fence", "org-a", "project-a", "brain.entries.create", "conflicted-operation", "2026-12-23T00:00:01.000Z");
+      db.pragma("user_version = 5");
+    } finally {
+      db.close();
+    }
+
+    assert.throws(() => openDb(file), /operation terminalization integrity validation failed/i);
+    const verify = new Database(file);
+    try {
+      assert.equal(verify.pragma("user_version", { simple: true }), 5);
+      assert.equal((verify.prepare("SELECT COUNT(*) AS count FROM idempotency_records WHERE id='legacy-receipt'").get() as { count: number }).count, 1);
+      assert.equal((verify.prepare("SELECT COUNT(*) AS count FROM operation_fences WHERE id='legacy-fence'").get() as { count: number }).count, 1);
+    } finally {
+      verify.close();
     }
   });
 });
