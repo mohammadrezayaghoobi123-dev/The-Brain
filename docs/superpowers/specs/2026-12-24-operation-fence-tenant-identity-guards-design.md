@@ -47,7 +47,7 @@ The migration must create these six guards:
 
 The table above lists six distinct triggers. The project and org UPDATE triggers each protect both source and destination identities, and the INSERT triggers close INSERT OR REPLACE. (No separate trigger is needed for an UPSERT DO UPDATE branch because it invokes the corresponding UPDATE trigger.)
 
-Use stable explicit errors, e.g. `operation fence protects project identity` and `operation fence protects organization identity`. Keep the existing v5 project-tenant reassignment guard; do not weaken or replace it.
+Use stable explicit errors, e.g. `operation fence protects project identity` and `operation fence protects organization identity`. Create these triggers without `IF NOT EXISTS`: a pre-existing trigger with one of the reserved names is a schema-integrity conflict and must abort the migration rather than silently accepting an unverified trigger definition. The transaction must preserve that pre-existing object and leave schema version 6. Keep the existing v5 project-tenant reassignment guard; do not weaken or replace it.
 
 No cascade, rewrite, expiry, deletion, or archival of fences is permitted. Normal edits to non-identity project/org fields remain allowed.
 
@@ -126,6 +126,7 @@ A future organization/project archival or deletion workflow must preserve fence 
 2. All three preflight categories are independently detected and reported.
 3. A failed v7 migration leaves schema v6 and every row/trigger unchanged.
 4. A valid v6 database migrates atomically to v7 and remains idempotent on reopen.
+5. A reserved trigger-name collision aborts migration without replacing, skipping, or altering the pre-existing trigger.
 5. The focused test is observed red before production implementation and green afterward.
 6. Full repository test/build and exact-head CI pass; evidence is tied to the exact final commit.
 7. Work remains on this isolated branch. No PR is created unless separately requested; no merge, deploy, Main, Production, API contract, secret, credential, or environment change is made.
