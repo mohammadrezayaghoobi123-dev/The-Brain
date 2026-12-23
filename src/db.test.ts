@@ -369,3 +369,183 @@ test("version-six migration fails closed when a legacy database already has both
     }
   });
 });
+
+
+test("schema v7 protects fenced project and organization identities from FK-off and REPLACE mutations", () => {
+  withTempDb((file) => {
+    const app = openDb(file);
+    app.prepare("INSERT INTO orgs(id,name) VALUES (?,?)").run("org-a", "A");
+    app.prepare("INSERT INTO orgs(id,name) VALUES (?,?)").run("org-b", "B");
+    app.prepare("INSERT INTO users(id,orgId,email,role) VALUES (?,?,?,?)")
+      .run("user-a", "org-a", "a@example.invalid", "service");
+    app.prepare("INSERT INTO projects(id,orgId,name) VALUES (?,?,?)")
+      .run("project-a", "org-a", "A");
+    app.prepare("INSERT INTO projects(id,orgId,name) VALUES (?,?,?)")
+      .run("project-free", "org-a", "Free");
+    app.prepare("INSERT INTO operation_fences (id,orgId,projectId,operation,idempotencyKey,createdAt)")
+      .run("fence-a", "org-a", "project-a", "brain.entries.create", "operation-a", "2026-12-24T00:00:00.000Z");
+    app.close();
+
+    const external = new Database(file);
+    try {
+      assert.equal(external.pragma("foreign_keys", { simple: true }), 0);
+      assert.equal(external.pragma("recursive_triggers", { simple: true }), 0);
+
+      assert.throws(() => external.prepare("DELETE FROM projects WHERE id='project-a'").run(), /operation fence protects project identity/i);
+      assert.throws(() => external.prepare("UPDATE projects SET id='project-renamed' WHERE id='project-a'").run(), /operation fence protects project identity/i);
+      assert.throws(() => external.prepare("DELETE FROM orgs WHERE id='org-a'").run(), /operation fence protects organization identity/i);
+      assert.throws(() => external.prepare("UPDATE orgs SET id='org-renamed' WHERE id='org-a'").run(), /operation fence protects organization identity/i);
+
+      assert.throws(() => external.prepare(
+        "INSERT OR REPLACE INTO projects(id,orgId,name) VALUES ('project-a','org-a','replacement')",
+      ).run(), /operation fence protects project identity/i);
+      assert.throws(() => external.prepare(
+        "INSERT OR REPLACE INTO orgs(id,name) VALUES ('org-a','replacement')",
+      ).run(), /operation fence protects organization identity/i);
+
+      assert.throws(() => external.prepare(
+        "UPDATE OR REPLACE projects SET id='project-a' WHERE id='project-free'",
+      ).run(), /operation fence protects project identity/i);
+      external.prepare("INSERT INTO orgs(id,name) VALUES ('org-free','Free')").run();
+      assert.throws(() => external.prepare(
+        "UPDATE OR REPLACE orgs SET id='org-a' WHERE id='org-free'",
+      ).run(), /operation fence protects organization identity/i);
+
+      assert.deepEqual(
+        external.prepare("SELECT id,orgId FROM projects ORDER BY id").all(),
+        [{ id: "project-a", orgId: "org-a" }, { id: "project-free", orgId: "org-a" }],
+      );
+      assert.ok(external.prepare("SELECT id FROM orgs WHERE id='org-a'").get());
+      assert.ok(external.prepare("SELECT id FROM operation_fences WHERE id='fence-a'").get());
+    } finally {
+      external.close();
+    }
+  });
+});
+
+test("schema v7 migration fails closed with all fence identity preflight counts", () => {
+  withTempDb((file) => {
+    const seeded = openDb(file);
+    seeded.close();
+
+    const raw = new Database(file);
+    try {
+      raw.pragma("foreign_keys = OFF");
+      raw.pragma("recursive_triggers = OFF");
+      raw.exec(`
+        DROP TRIGGER IF EXISTS projects_operation_fence_block_delete;
+        DROP TRIGGER IF EXISTS projects_operation_fence_block_identity_update;
+        DROP TRIGGER IF EXISTS projects_operation_fence_block_identity_insert;
+        DROP TRIGGER IF EXISTS orgs_operation_fence_block_delete;
+        DROP TRIGGER IF EXISTS orgs_operation_fence_block_identity_update;
+        DROP TRIGGER IF EXISTS orgs_operation_fence_block_identity_insert;
+        DROP TRIGGER IF EXISTS operation_fences_tenant_scope_insert;
+      `);
+      raw.prepare("INSERT INTO orgs(id,name) VALUES (?,?)").run("org-a", "A");
+      raw.prepare("INSERT INTO orgs(id,name) VALUES (?,?)").run("org-b", "B");
+      raw.prepare("INSERT INTO orgs(id,name) VALUES (?,?)").run("org-orphan", "Orphan");
+      raw.prepare("INSERT INTO projects(id,orgId,name) VALUES (?,?,?)").run("project-orphan", "org-a", "Orphan project");
+      raw.prepare("INSERT INTO projects(id,orgId,name) VALUES (?,?,?)").run("project-org-orphan", "org-orphan", "Orphan org project");
+      raw.prepare("INSERT INTO projects(id,orgId,name) VALUES (?,?,?)").run("project-mismatch", "org-b", "Mismatch");
+      const insertFence = raw.prepare(
+        "INSERT INTO operation_fences (id,orgId,projectId,operation,idempotencyKey,createdAt) VALUES (?,?,?,?,?,?)",
+      );
+      insertFence.run("fence-orphan-project", "org-a", "project-orphan", "brain.entries.create", "orphan-project", "2026-12-24T00:00:00.000Z");
+      insertFence.run("fence-orphan-org", "org-orphan", "project-org-orphan", "brain.entries.create", "orphan-org", "2026-12-24T00:00:01.000Z");
+      insertFence.run("fence-mismatch", "org-a", "project-mismatch", "brain.entries.create", "mismatch", "2026-12-24T00:00:02.000Z");
+      raw.prepare("DELETE FROM projects WHERE id='project-orphan'").run();
+      raw.prepare("DELETE FROM orgs WHERE id='org-orphan'").run();
+      raw.pragma("user_version = 6");
+    } finally {
+      raw.close();
+    }
+
+    assert.throws(
+      () => openDb(file),
+      /orphan_projects=1.*orphan_organizations=1.*tenant_scope_mismatches=1/i,
+    );
+
+    const verify = new Database(file);
+    try {
+      assert.equal(verify.pragma("user_version", { simple: true }), 6);
+      assert.equal((verify.prepare("SELECT COUNT(*) AS count FROM operation_fences").get() as { count: number }).count, 3);
+      assert.equal((verify.prepare(
+        "SELECT COUNT(*) AS count FROM sqlite_master WHERE type='trigger' AND name LIKE '%operation_fence_block_%'",
+      ).get() as { count: number }).count, 0);
+      assert.ok(verify.prepare("SELECT id FROM operation_fences WHERE id='fence-orphan-project'").get());
+      assert.ok(verify.prepare("SELECT id FROM operation_fences WHERE id='fence-orphan-org'").get());
+      assert.ok(verify.prepare("SELECT id FROM operation_fences WHERE id='fence-mismatch'").get());
+    } finally {
+      verify.close();
+    }
+  });
+});
+
+test("schema v7 migrates a clean v6 database atomically and is idempotent", () => {
+  withTempDb((file) => {
+    const seeded = openDb(file);
+    seeded.prepare("INSERT INTO orgs(id,name) VALUES (?,?)").run("org-a", "A");
+    seeded.prepare("INSERT INTO projects(id,orgId,name) VALUES (?,?,?)").run("project-a", "org-a", "A");
+    seeded.prepare("INSERT INTO operation_fences (id,orgId,projectId,operation,idempotencyKey,createdAt)")
+      .run("fence-a", "org-a", "project-a", "brain.entries.create", "operation-a", "2026-12-24T00:00:00.000Z");
+    seeded.exec(`
+      DROP TRIGGER IF EXISTS projects_operation_fence_block_delete;
+      DROP TRIGGER IF EXISTS projects_operation_fence_block_identity_update;
+      DROP TRIGGER IF EXISTS projects_operation_fence_block_identity_insert;
+      DROP TRIGGER IF EXISTS orgs_operation_fence_block_delete;
+      DROP TRIGGER IF EXISTS orgs_operation_fence_block_identity_update;
+      DROP TRIGGER IF EXISTS orgs_operation_fence_block_identity_insert;
+    `);
+    seeded.pragma("user_version = 6");
+    seeded.close();
+
+    const migrated = openDb(file);
+    try {
+      assert.equal(migrated.pragma("user_version", { simple: true }), 7);
+      const names = new Set((migrated.prepare(
+        "SELECT name FROM sqlite_master WHERE type='trigger'",
+      ).all() as Array<{ name: string }>).map((row) => row.name));
+      for (const name of [
+        "projects_operation_fence_block_delete",
+        "projects_operation_fence_block_identity_update",
+        "projects_operation_fence_block_identity_insert",
+        "orgs_operation_fence_block_delete",
+        "orgs_operation_fence_block_identity_update",
+        "orgs_operation_fence_block_identity_insert",
+      ]) {
+        assert.ok(names.has(name), `missing trigger ${name}`);
+      }
+      assert.equal((migrated.prepare("SELECT COUNT(*) AS count FROM operation_fences").get() as { count: number }).count, 1);
+    } finally {
+      migrated.close();
+    }
+
+    const reopened = openDb(file);
+    try {
+      assert.equal(reopened.pragma("user_version", { simple: true }), 7);
+      assert.equal((reopened.prepare("SELECT COUNT(*) AS count FROM operation_fences").get() as { count: number }).count, 1);
+    } finally {
+      reopened.close();
+    }
+  });
+});
+
+test("schema v7 does not make project or organization identities immutable without fences", () => {
+  withTempDb((file) => {
+    const db = openDb(file);
+    try {
+      db.prepare("INSERT INTO orgs(id,name) VALUES (?,?)").run("org-a", "A");
+      db.prepare("INSERT INTO projects(id,orgId,name) VALUES (?,?,?)").run("project-a", "org-a", "A");
+
+      db.prepare("UPDATE projects SET id='project-renamed' WHERE id='project-a'").run();
+      db.prepare("DELETE FROM projects WHERE id='project-renamed'").run();
+      db.prepare("UPDATE orgs SET id='org-renamed' WHERE id='org-a'").run();
+      db.prepare("DELETE FROM orgs WHERE id='org-renamed'").run();
+
+      assert.equal((db.prepare("SELECT COUNT(*) AS count FROM projects").get() as { count: number }).count, 0);
+      assert.equal((db.prepare("SELECT COUNT(*) AS count FROM orgs").get() as { count: number }).count, 0);
+    } finally {
+      db.close();
+    }
+  });
+});
