@@ -4,7 +4,7 @@ import path from "node:path";
 
 export type DB = Database.Database;
 
-const CURRENT_SCHEMA_VERSION = 6;
+const CURRENT_SCHEMA_VERSION = 7;
 
 const LEGACY_REQUIRED_COLUMNS: Record<string, string[]> = {
   orgs: ["id", "name", "createdAt"],
@@ -433,6 +433,87 @@ function migrateToVersionSix(db: DB): void {
   transaction.immediate();
 }
 
+
+function migrateToVersionSeven(db: DB): void {
+  const transaction = db.transaction(() => {
+    const orphanProjects = (db.prepare(`
+      SELECT COUNT(*) AS count
+      FROM operation_fences AS f
+      LEFT JOIN projects AS p ON p.id = f.projectId
+      WHERE p.id IS NULL
+    `).get() as { count: number }).count;
+
+    const orphanOrganizations = (db.prepare(`
+      SELECT COUNT(*) AS count
+      FROM operation_fences AS f
+      LEFT JOIN orgs AS o ON o.id = f.orgId
+      WHERE o.id IS NULL
+    `).get() as { count: number }).count;
+
+    const tenantScopeMismatches = (db.prepare(`
+      SELECT COUNT(*) AS count
+      FROM operation_fences AS f
+      INNER JOIN projects AS p ON p.id = f.projectId
+      WHERE p.orgId <> f.orgId
+    `).get() as { count: number }).count;
+
+    if (orphanProjects > 0 || orphanOrganizations > 0 || tenantScopeMismatches > 0) {
+      throw new Error(
+        `Operation fence identity integrity validation failed; orphan_projects=${orphanProjects}, orphan_organizations=${orphanOrganizations}, tenant_scope_mismatches=${tenantScopeMismatches}. Migration stopped without changing schema version.`,
+      );
+    }
+
+    db.exec(`
+      CREATE TRIGGER IF NOT EXISTS projects_operation_fence_block_delete
+      BEFORE DELETE ON projects
+      WHEN EXISTS (
+        SELECT 1 FROM operation_fences f WHERE f.projectId = OLD.id
+      )
+      BEGIN SELECT RAISE(ABORT, 'operation fence protects project identity'); END;
+
+      CREATE TRIGGER IF NOT EXISTS projects_operation_fence_block_identity_update
+      BEFORE UPDATE OF id ON projects
+      WHEN NEW.id <> OLD.id AND EXISTS (
+        SELECT 1 FROM operation_fences f
+        WHERE f.projectId = OLD.id OR f.projectId = NEW.id
+      )
+      BEGIN SELECT RAISE(ABORT, 'operation fence protects project identity'); END;
+
+      CREATE TRIGGER IF NOT EXISTS projects_operation_fence_block_identity_insert
+      BEFORE INSERT ON projects
+      WHEN EXISTS (
+        SELECT 1 FROM operation_fences f WHERE f.projectId = NEW.id
+      )
+      BEGIN SELECT RAISE(ABORT, 'operation fence protects project identity'); END;
+
+      CREATE TRIGGER IF NOT EXISTS orgs_operation_fence_block_delete
+      BEFORE DELETE ON orgs
+      WHEN EXISTS (
+        SELECT 1 FROM operation_fences f WHERE f.orgId = OLD.id
+      )
+      BEGIN SELECT RAISE(ABORT, 'operation fence protects organization identity'); END;
+
+      CREATE TRIGGER IF NOT EXISTS orgs_operation_fence_block_identity_update
+      BEFORE UPDATE OF id ON orgs
+      WHEN NEW.id <> OLD.id AND EXISTS (
+        SELECT 1 FROM operation_fences f
+        WHERE f.orgId = OLD.id OR f.orgId = NEW.id
+      )
+      BEGIN SELECT RAISE(ABORT, 'operation fence protects organization identity'); END;
+
+      CREATE TRIGGER IF NOT EXISTS orgs_operation_fence_block_identity_insert
+      BEFORE INSERT ON orgs
+      WHEN EXISTS (
+        SELECT 1 FROM operation_fences f WHERE f.orgId = NEW.id
+      )
+      BEGIN SELECT RAISE(ABORT, 'operation fence protects organization identity'); END;
+    `);
+
+    db.pragma("user_version = 7");
+  });
+  transaction.immediate();
+}
+
 function migrate(db: DB): void {
   let version = Number(db.pragma("user_version", { simple: true }) ?? 0);
   if (!Number.isInteger(version) || version < 0 || version > CURRENT_SCHEMA_VERSION) {
@@ -462,6 +543,10 @@ function migrate(db: DB): void {
   if (version === 5) {
     migrateToVersionSix(db);
     version = 6;
+  }
+  if (version === 6) {
+    migrateToVersionSeven(db);
+    version = 7;
   }
   if (version !== CURRENT_SCHEMA_VERSION) {
     throw new Error(`Database migration did not reach schema version ${CURRENT_SCHEMA_VERSION}`);
