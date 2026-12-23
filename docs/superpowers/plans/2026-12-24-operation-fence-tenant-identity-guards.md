@@ -10,7 +10,7 @@
 
 ## Global Constraints
 
-- Work only on `fix/operation-fence-tenant-identity-guards-20261224`. Historical starting baseline: Backend PR #12 HEAD `8710e723f46204cffce197eecf4c5f61b836d41d`. This is not the current branch tip or its sole parent: the current candidate HEAD `80d29754c0e44e5f0a1703d7f280de2b15603015` is a two-parent integration merge of schema-v7 implementation `dcf098b53c093e6bf210de13cfdf5ca972a53db0` and updated Backend PR #12 HEAD `c7f1228c32015e8b0194279d7ea47d7ceb30fdf8`.
+- Work only on `fix/operation-fence-tenant-identity-guards-20261224`. Historical starting baseline: Backend PR #12 HEAD `8710e723f46204cffce197eecf4c5f61b836d41d`. The code-bearing integration merge `80d29754c0e44e5f0a1703d7f280de2b15603015` is an ancestor of the current documentation-updated branch tip and has two parents of schema-v7 implementation `dcf098b53c093e6bf210de13cfdf5ca972a53db0` and updated Backend PR #12 HEAD `c7f1228c32015e8b0194279d7ea47d7ceb30fdf8`.
 - Do not change HTTP/API contracts, data contracts, terminalization semantics, secrets, credentials, environment, Main, or Production.
 - Do not perform production database operations, backup/restore, merge, or deployment.
 - The trigger protection covers row-level DML only; arbitrary DDL and direct database-file tampering remain controlled by filesystem permissions and trusted maintenance procedures.
