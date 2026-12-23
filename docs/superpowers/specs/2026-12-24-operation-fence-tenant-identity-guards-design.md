@@ -4,7 +4,7 @@ Date: 2026-12-24
 Repository: `mohammadrezayaghoobi123-dev/The-Brain`
 Implementation branch: `fix/operation-fence-tenant-identity-guards-20261224`
 Historical starting baseline: Backend PR #12 HEAD `8710e723f46204cffce197eecf4c5f61b836d41d`
-Current candidate HEAD: `80d29754c0e44e5f0a1703d7f280de2b15603015` (two-parent integration merge of schema-v7 implementation `dcf098b53c093e6bf210de13cfdf5ca972a53db0` and updated Backend PR #12 HEAD `c7f1228c32015e8b0194279d7ea47d7ceb30fdf8`)
+Code-bearing integration merge: `80d29754c0e44e5f0a1703d7f280de2b15603015` (an ancestor of the documentation-updated branch tip; two-parent merge of schema-v7 implementation `dcf098b53c093e6bf210de13cfdf5ca972a53db0` and updated Backend PR #12 HEAD `c7f1228c32015e8b0194279d7ea47d7ceb30fdf8`)
 Current schema: v6
 Target schema: v7
 
