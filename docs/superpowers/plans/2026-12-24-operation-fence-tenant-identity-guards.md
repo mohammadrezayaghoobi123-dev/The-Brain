@@ -38,6 +38,7 @@ Add tests that:
 2. Open a second raw SQLite connection with both `PRAGMA foreign_keys=OFF` and `PRAGMA recursive_triggers=OFF`.
 3. Assert that project/org DELETE and primary-key UPDATE fail and preserve original rows.
 4. Assert that INSERT OR REPLACE against fenced project/org IDs fails.
+4a. Assert that setting a fenced project/org primary key to NULL is rejected with foreign keys disabled; this verifies null-safe identity comparison.
 5. Assert that UPDATE OR REPLACE from an unfenced source row into a fenced destination ID fails.
 6. Build a schema-v6 fixture with exactly one orphan project, one orphan organization, and one project/fence tenant mismatch, using the raw FK-disabled connection and dropping only the legacy guard needed to construct the deliberately invalid fixture.
 7. Assert opening that fixture fails with all three diagnostic counts equal to 1, leaves user_version=6, preserves all fence rows, and installs no v7 trigger.

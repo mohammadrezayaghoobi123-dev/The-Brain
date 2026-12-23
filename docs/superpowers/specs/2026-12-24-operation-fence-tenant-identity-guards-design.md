@@ -39,10 +39,10 @@ The migration must create these six guards:
 | Table | Event | Guard condition |
 |---|---|---|
 | projects | BEFORE DELETE | A fence references `OLD.id` as `projectId` |
-| projects | BEFORE UPDATE OF id | `NEW.id <> OLD.id` and a fence references either `OLD.id` or `NEW.id` |
+| projects | BEFORE UPDATE OF id | `NEW.id IS NOT OLD.id` and a fence references either `OLD.id` or `NEW.id` |
 | projects | BEFORE INSERT | A fence already references `NEW.id` as `projectId` |
 | orgs | BEFORE DELETE | A fence references `OLD.id` as `orgId` |
-| orgs | BEFORE UPDATE OF id | `NEW.id <> OLD.id` and a fence references either `OLD.id` or `NEW.id` |
+| orgs | BEFORE UPDATE OF id | `NEW.id IS NOT OLD.id` and a fence references either `OLD.id` or `NEW.id` |
 | orgs | BEFORE INSERT | A fence already references `NEW.id` as `orgId` |
 
 The table above lists six distinct triggers. The project and org UPDATE triggers each protect both source and destination identities, and the INSERT triggers close INSERT OR REPLACE. (No separate trigger is needed for an UPSERT DO UPDATE branch because it invokes the corresponding UPDATE trigger.)
