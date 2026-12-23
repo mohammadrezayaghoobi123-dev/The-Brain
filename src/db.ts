@@ -473,7 +473,7 @@ function migrateToVersionSeven(db: DB): void {
 
       CREATE TRIGGER projects_operation_fence_block_identity_update
       BEFORE UPDATE OF id ON projects
-      WHEN NEW.id <> OLD.id AND EXISTS (
+      WHEN NEW.id IS NOT OLD.id AND EXISTS (
         SELECT 1 FROM operation_fences f
         WHERE f.projectId = OLD.id OR f.projectId = NEW.id
       )
@@ -495,7 +495,7 @@ function migrateToVersionSeven(db: DB): void {
 
       CREATE TRIGGER orgs_operation_fence_block_identity_update
       BEFORE UPDATE OF id ON orgs
-      WHEN NEW.id <> OLD.id AND EXISTS (
+      WHEN NEW.id IS NOT OLD.id AND EXISTS (
         SELECT 1 FROM operation_fences f
         WHERE f.orgId = OLD.id OR f.orgId = NEW.id
       )
