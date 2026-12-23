@@ -1,55 +1,131 @@
-# Operation Fence Tenant Identity Guards — Design
+# Operation Fence Tenant Identity Guards — Engineering Design
 
 Date: 2026-12-24
 Repository: `mohammadrezayaghoobi123-dev/The-Brain`
-Base: Backend PR #12 (`8710e723f46204cffce197eecf4c5f61b836d41d`)
+Implementation branch: `fix/operation-fence-tenant-identity-guards-20261224`
+Immutable implementation base: Backend PR #12 HEAD `8710e723f46204cffce197eecf4c5f61b836d41d`
+Current schema: v6
 Target schema: v7
 
-## Problem
+## 1. Problem statement and threat model
 
-Schema v6 makes `operation_fences` append-only and protects a project's tenant reassignment when fences exist. It also declares foreign keys from fences to `orgs` and `projects`. However, SQLite foreign-key enforcement is connection-local. A maintenance connection with `PRAGMA foreign_keys=OFF` can bypass those references. In that case, deleting or re-keying a project or organization can orphan a permanent fence; subsequent reuse of the old identity tuple can undermine the fence's intended tenant/project scope.
+Schema v6 makes `operation_fences` append-only, checks a fence's project/tenant scope on insert, blocks a project's tenant reassignment while a fence references it, and declares foreign keys to `orgs` and `projects`.
 
-This design does not assert that a live database has been corrupted. It closes a database-level enforcement gap and detects pre-existing orphan rows before upgrading.
+SQLite foreign-key enforcement is connection-local. A separate maintenance connection can set `PRAGMA foreign_keys=OFF`; it can therefore delete or re-key parent identity rows unless the database itself has independent guards. A broken parent identity can orphan a permanent fence and undermine the fence's ability to prevent a delayed operation from being replayed under the old identity tuple.
 
-## Chosen design
+There is a second SQLite-specific bypass: `INSERT OR REPLACE` may delete a conflicting row without firing DELETE triggers when `PRAGMA recursive_triggers=OFF` (the default on a raw connection). Therefore DELETE triggers alone are insufficient. `UPDATE OR REPLACE` can also delete a conflicting destination row. The design must reject these replacement paths at BEFORE INSERT / BEFORE UPDATE boundaries, without relying on recursive trigger settings.
 
-Add schema migration v7 with direct SQLite triggers on the parent identity tables. These triggers do not depend on foreign-key enforcement:
+This is a preventive integrity repair. It does **not** assert that any live database is corrupted.
 
-- Reject `DELETE` from `projects` when any `operation_fences` row references `OLD.id`.
-- Reject updates to `projects.id` when any fence references `OLD.id`.
-- Reject `DELETE` from `orgs` when any fence references `OLD.id`.
-- Reject updates to `orgs.id` when any fence references `OLD.id`.
+## 2. Approaches considered
 
-Use stable, explicit error text identifying the protected operation-fence scope. Do not cascade, rewrite, expire, or delete fences.
+### A. Rely on foreign keys and connection configuration — rejected
+Require all clients to enable foreign keys. This is insufficient because enforcement is per connection and an independent maintenance connection can disable it.
 
-## Migration safety
+### B. Direct parent-table triggers only — rejected as incomplete
+BEFORE DELETE and BEFORE UPDATE OF id triggers block ordinary deletion and re-keying, but do not fully cover SQLite REPLACE conflict handling when recursive triggers are disabled.
 
-Migration v7 runs inside the existing immediate transaction pattern. Before creating triggers or advancing `PRAGMA user_version`, count:
-1. fences whose `projectId` has no matching project;
-2. fences whose `orgId` has no matching organization;
-3. fences whose project exists but belongs to a different organization.
+### C. Database-enforced identity guards plus migration preflight — selected
+Install direct DELETE and UPDATE guards, plus INSERT and destination-identity guards that reject REPLACE/UPSERT paths involving a fenced identity. This is enforced by SQLite regardless of foreign_keys and recursive_triggers connection settings. Add preflight validation so pre-existing broken relationships stop migration atomically rather than being silently normalized.
 
-If any count is non-zero, fail closed with counts in the error. The transaction must leave schema version 6 and all rows unchanged. If validation passes, create the four parent-identity triggers and set schema version 7 atomically.
+## 3. Exact schema-v7 invariants
 
-## Tests (red-green)
+A fence permanently protects both referenced identity values:
+- `projects.id` while any fence references that project ID;
+- `orgs.id` while any fence references that organization ID.
 
-1. With a valid fence, open an independent raw SQLite connection with `foreign_keys=OFF`; project delete, project ID update, organization delete, and organization ID update must each be rejected by the new triggers.
-2. With no fences, normal project/organization lifecycle operations remain governed by existing constraints and application behavior; this change adds no blanket immutability.
-3. Construct a schema-v6 fixture containing an orphaned fence (simulate a legacy FK-disabled maintenance connection); opening through the v7 migrator must fail, preserve version 6, and preserve the orphan row.
-4. Verify successful v6→v7 migration installs all four triggers and is idempotent on reopen.
-5. Verify the existing create-vs-terminalize race, append-only fence, receipt conflict, and terminalization tests remain green.
+The migration must create these eight guards:
 
-## Scope and non-goals
+| Table | Event | Guard condition |
+|---|---|---|
+| projects | BEFORE DELETE | A fence references `OLD.id` as `projectId` |
+| projects | BEFORE UPDATE OF id | `NEW.id <> OLD.id` and a fence references either `OLD.id` or `NEW.id` |
+| projects | BEFORE INSERT | A fence already references `NEW.id` as `projectId` |
+| orgs | BEFORE DELETE | A fence references `OLD.id` as `orgId` |
+| orgs | BEFORE UPDATE OF id | `NEW.id <> OLD.id` and a fence references either `OLD.id` or `NEW.id` |
+| orgs | BEFORE INSERT | A fence already references `NEW.id` as `orgId` |
 
-- No API or data contract changes.
-- No changes to fence retention, garbage collection, archival, tenant deletion workflows, or ID generation.
-- No production database operation, backup/restore, secret, credential, environment, Main branch, merge, or deployment changes.
-- The migration protects only identity mutation/deletion while fences exist. A future archival or tenant-deletion protocol must preserve fence identity/provenance and requires a separate design and approval.
+The table above lists six event guards; the project and org UPDATE guards each protect both source and destination identities, and the INSERT guards close INSERT OR REPLACE. (No separate trigger is needed for an UPSERT DO UPDATE branch because it invokes the corresponding UPDATE trigger.)
 
-## Acceptance criteria
+Use stable explicit errors, e.g. `operation fence protects project identity` and `operation fence protects organization identity`. Keep the existing v5 project-tenant reassignment guard; do not weaken or replace it.
 
-- The four direct triggers block identity deletion/re-keying even with `foreign_keys=OFF`.
-- v7 migration preflight detects all three orphan/scope inconsistency classes and fails atomically.
-- Focused tests demonstrate red before implementation and green after implementation.
-- Full CI passes on the exact final commit.
-- PR remains Draft and unmerged; deployment remains out of scope.
+No cascade, rewrite, expiry, deletion, or archival of fences is permitted. Normal edits to non-identity project/org fields remain allowed.
+
+## 4. Migration preflight and atomicity
+
+Implement `migrateToVersionSeven` in the existing immediate-transaction migration pattern. Before creating any v7 trigger, independently calculate:
+
+1. `orphan_projects`: fence rows whose `projectId` has no matching `projects.id`.
+2. `orphan_organizations`: fence rows whose `orgId` has no matching `orgs.id`.
+3. `tenant_scope_mismatches`: fence rows whose project exists but `projects.orgId <> operation_fences.orgId`.
+
+Use LEFT JOIN / NOT EXISTS queries that count fence rows, not distinct parent IDs. The three counts are diagnostic categories and may overlap; do not add them and present the sum as a unique-row count.
+
+If any count is non-zero:
+- throw one deterministic error containing all three named counts;
+- roll back the transaction;
+- leave `PRAGMA user_version` at 6;
+- preserve every existing row and all pre-existing triggers exactly.
+
+If all counts are zero:
+- create all eight guards in the same immediate transaction;
+- set `PRAGMA user_version = 7` as the final migration statement;
+- commit atomically.
+
+Update `CURRENT_SCHEMA_VERSION` to 7 and extend `migrate()` with the v6-to-v7 step. A fresh database must traverse v1 through v7. Opening an already-v7 database must be idempotent.
+
+## 5. Required test design (TDD)
+
+All tests belong in the existing `src/db.test.ts` style and use temporary SQLite files. Tests must exercise real SQLite behavior, not mocks.
+
+### 5.1 Red phase: prove missing protection
+Before production changes, add focused tests and run the focused test command. Record the non-zero exit and assertion showing the expected bypass:
+- A valid fence exists.
+- A second raw `better-sqlite3` connection opens the same file with `foreign_keys=OFF` and `recursive_triggers=OFF`.
+- Ordinary project/org DELETE and primary-key UPDATE are rejected after v7.
+- `INSERT OR REPLACE` against a fenced project/org ID is rejected.
+- `UPDATE OR REPLACE` into an already-fenced destination project/org ID is rejected.
+- Failed operations leave original parent rows and fence rows unchanged.
+
+A test error caused by setup, import, or syntax is not an acceptable red result.
+
+### 5.2 Green phase: migration integrity
+Construct a v6 fixture using a raw connection with foreign keys disabled and controlled removal of the existing v5 scope guard where needed. Create one example of each preflight category:
+- a fence whose project was deleted;
+- a fence whose organization was deleted while its project row remains;
+- a fence whose project organization differs from the fence organization.
+
+Opening the fixture through `openDb` must fail with all three counts equal to 1. Verify independently that schema version remains 6, all three fence rows remain, and no v7 trigger was partially installed.
+
+### 5.3 Successful migration and lifecycle
+- A clean v6 database migrates to v7.
+- All eight named triggers exist.
+- Reopening a v7 database succeeds without duplicate objects or data changes.
+- With no fence references, ordinary project/org deletion and identity changes remain possible subject to the pre-existing foreign-key and application constraints.
+- Existing terminalization, receipt/fence conflict, append-only, tenant-scope, and create-vs-terminalize race tests remain green.
+
+## 6. Scope and non-goals
+
+Included:
+- `src/db.ts` migration v7;
+- focused regression coverage in `src/db.test.ts`;
+- this design/implementation record.
+
+Excluded:
+- HTTP/API or data-contract changes;
+- changes to terminalization endpoint semantics;
+- fence retention, garbage collection, archival, tenant-deletion workflows, or ID generation;
+- production database operations, backup/restore, secrets, credentials, environment changes;
+- Main changes, merge, or deployment.
+
+A future organization/project archival or deletion workflow must preserve fence identity and provenance and requires a separate design and approval.
+
+## 7. Acceptance criteria
+
+1. Ordinary DELETE, primary-key UPDATE, INSERT OR REPLACE, and UPDATE OR REPLACE cannot remove, re-key, or replace a fenced project/organization identity even when both `foreign_keys` and `recursive_triggers` are OFF on the external connection.
+2. All three preflight categories are independently detected and reported.
+3. A failed v7 migration leaves schema v6 and every row/trigger unchanged.
+4. A valid v6 database migrates atomically to v7 and remains idempotent on reopen.
+5. The focused test is observed red before production implementation and green afterward.
+6. Full repository test/build and exact-head CI pass; evidence is tied to the exact final commit.
+7. Work remains on this isolated branch. No PR is created unless separately requested; no merge, deploy, Main, Production, API contract, secret, credential, or environment change is made.
