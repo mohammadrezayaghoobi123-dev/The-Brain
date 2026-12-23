@@ -311,7 +311,7 @@ test("operation fences are tenant-scoped, append-only, and block late idempotenc
         .run("2026-12-24T00:00:00.000Z", "fence-a"), /append-only/i, "operation fence update must be blocked");
       assert.throws(() => db.prepare("DELETE FROM operation_fences WHERE id=?")
         .run("fence-a"), /append-only/i, "operation fence delete must be blocked");
-      assert.throws(() => db.prepare("UPDATE projects SET orgId='org-b' WHERE id='project-a'"), /tenant scope mismatch/i, "project scope change must be blocked after fencing");
+      assert.throws(() => db.prepare("UPDATE projects SET orgId='org-b' WHERE id='project-a'").run(), /tenant scope mismatch/i, "project scope change must be blocked after fencing");
 
       assert.equal((db.prepare("SELECT COUNT(*) AS count FROM operation_fences").get() as { count: number }).count, 1);
       assert.equal((db.prepare("SELECT COUNT(*) AS count FROM idempotency_records").get() as { count: number }).count, 0);
