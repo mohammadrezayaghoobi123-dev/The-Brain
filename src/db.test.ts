@@ -598,8 +598,8 @@ test("schema v7 migration fails closed on a pre-existing reserved trigger name",
         DROP TRIGGER IF EXISTS orgs_operation_fence_block_delete;
         DROP TRIGGER IF EXISTS orgs_operation_fence_block_identity_update;
         DROP TRIGGER IF EXISTS orgs_operation_fence_block_identity_insert;
-        CREATE TRIGGER projects_operation_fence_block_delete
-        BEFORE DELETE ON projects
+        CREATE TRIGGER orgs_operation_fence_block_identity_insert
+        BEFORE INSERT ON orgs
         BEGIN SELECT RAISE(ABORT, 'untrusted pre-existing trigger'); END;
       `);
       raw.pragma("user_version = 6");
@@ -607,13 +607,13 @@ test("schema v7 migration fails closed on a pre-existing reserved trigger name",
       raw.close();
     }
 
-    assert.throws(() => openDb(file), /trigger projects_operation_fence_block_delete already exists/i);
+    assert.throws(() => openDb(file), /trigger orgs_operation_fence_block_identity_insert already exists/i);
 
     const verify = new Database(file);
     try {
       assert.equal(verify.pragma("user_version", { simple: true }), 6);
       const trigger = verify.prepare(
-        "SELECT sql FROM sqlite_master WHERE type='trigger' AND name='projects_operation_fence_block_delete'",
+        "SELECT sql FROM sqlite_master WHERE type='trigger' AND name='orgs_operation_fence_block_identity_insert'",
       ).get() as { sql: string } | undefined;
       assert.ok(trigger);
       assert.match(trigger.sql, /untrusted pre-existing trigger/i);
