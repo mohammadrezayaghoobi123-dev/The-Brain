@@ -179,7 +179,8 @@ The Backend exposes the additive Hub-compatible API under `/api/brain/*` while r
 | GET | `/api/brain/health` | Public health; no identity data |
 | GET | `/api/brain/identity` | Authenticated fixed service scope (`identityVersion`, `orgId`, `projectId`, `role`); caller identity headers are ignored |
 | POST | `/api/brain/entries` | Full BrainEntry persistence with durable receiver-side Idempotency-Key |
-| POST | `/api/brain/operations/resolve` | Read-only, authenticated lookup of an existing create-operation receipt |\n| POST | `/api/brain/operations/terminalize` | Authenticated atomic terminal fence or verified positive receipt for a create operation |
+| POST | `/api/brain/operations/resolve` | Read-only, authenticated lookup of an existing create-operation receipt |
+| POST | `/api/brain/operations/terminalize` | Authenticated atomic terminal fence or verified positive receipt for a create operation |
 | GET | `/api/brain/search` | Keyword search with exact type and AND tag filters |
 | GET | `/api/brain/recent` | Direct BrainEntry array |
 | GET | `/api/brain/stats` | Hub-compatible stats fields |
