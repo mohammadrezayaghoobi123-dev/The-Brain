@@ -4,7 +4,7 @@ import path from "node:path";
 
 export type DB = Database.Database;
 
-const CURRENT_SCHEMA_VERSION = 4;
+const CURRENT_SCHEMA_VERSION = 5;
 
 const LEGACY_REQUIRED_COLUMNS: Record<string, string[]> = {
   orgs: ["id", "name", "createdAt"],
@@ -323,6 +323,83 @@ function migrateToVersionFour(db: DB): void {
   transaction.immediate();
 }
 
+
+function migrateToVersionFive(db: DB): void {
+  const transaction = db.transaction(() => {
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS operation_fences (
+        id TEXT PRIMARY KEY,
+        orgId TEXT NOT NULL,
+        projectId TEXT NOT NULL,
+        operation TEXT NOT NULL,
+        idempotencyKey TEXT NOT NULL,
+        createdAt TEXT NOT NULL,
+        FOREIGN KEY(orgId) REFERENCES orgs(id),
+        FOREIGN KEY(projectId) REFERENCES projects(id),
+        UNIQUE(orgId, projectId, operation, idempotencyKey)
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_operation_fences_created
+        ON operation_fences(createdAt);
+
+      CREATE TRIGGER IF NOT EXISTS operation_fences_tenant_scope_insert
+      BEFORE INSERT ON operation_fences
+      WHEN NOT EXISTS (
+        SELECT 1 FROM projects p WHERE p.id = NEW.projectId AND p.orgId = NEW.orgId
+      )
+      BEGIN SELECT RAISE(ABORT, 'tenant scope mismatch'); END;
+
+      CREATE TRIGGER IF NOT EXISTS operation_fences_append_only_insert
+      BEFORE INSERT ON operation_fences
+      WHEN EXISTS (
+        SELECT 1 FROM operation_fences f
+        WHERE f.orgId = NEW.orgId AND f.projectId = NEW.projectId
+          AND f.operation = NEW.operation AND f.idempotencyKey = NEW.idempotencyKey
+      )
+      BEGIN SELECT RAISE(ABORT, 'operation fence is append-only'); END;
+
+      CREATE TRIGGER IF NOT EXISTS operation_fences_append_only_update
+      BEFORE UPDATE ON operation_fences
+      BEGIN SELECT RAISE(ABORT, 'operation fences are append-only'); END;
+
+      CREATE TRIGGER IF NOT EXISTS operation_fences_append_only_delete
+      BEFORE DELETE ON operation_fences
+      BEGIN SELECT RAISE(ABORT, 'operation fences are append-only'); END;
+
+      CREATE TRIGGER IF NOT EXISTS idempotency_fence_blocks_receipt_insert
+      BEFORE INSERT ON idempotency_records
+      WHEN EXISTS (
+        SELECT 1 FROM operation_fences f
+        WHERE f.orgId = NEW.orgId AND f.projectId = NEW.projectId
+          AND f.operation = NEW.operation AND f.idempotencyKey = NEW.idempotencyKey
+      )
+      BEGIN SELECT RAISE(ABORT, 'operation terminalized'); END;
+
+      CREATE TRIGGER IF NOT EXISTS idempotency_fence_blocks_receipt_update
+      BEFORE UPDATE OF orgId, projectId, operation, idempotencyKey ON idempotency_records
+      WHEN EXISTS (
+        SELECT 1 FROM operation_fences f
+        WHERE f.orgId = NEW.orgId AND f.projectId = NEW.projectId
+          AND f.operation = NEW.operation AND f.idempotencyKey = NEW.idempotencyKey
+      )
+      BEGIN SELECT RAISE(ABORT, 'operation terminalized'); END;
+
+      DROP TRIGGER IF EXISTS projects_tenant_scope_update;
+      CREATE TRIGGER projects_tenant_scope_update
+      BEFORE UPDATE OF orgId ON projects
+      WHEN NEW.orgId <> OLD.orgId AND (
+        EXISTS (SELECT 1 FROM memories m WHERE m.projectId = OLD.id AND m.orgId <> NEW.orgId)
+        OR EXISTS (SELECT 1 FROM audit a WHERE a.projectId = OLD.id AND a.orgId <> NEW.orgId)
+        OR EXISTS (SELECT 1 FROM idempotency_records r WHERE r.projectId = OLD.id AND r.orgId <> NEW.orgId)
+        OR EXISTS (SELECT 1 FROM operation_fences f WHERE f.projectId = OLD.id AND f.orgId <> NEW.orgId)
+      )
+      BEGIN SELECT RAISE(ABORT, 'tenant scope mismatch'); END;
+    `);
+    db.pragma("user_version = 5");
+  });
+  transaction.immediate();
+}
+
 function migrate(db: DB): void {
   let version = Number(db.pragma("user_version", { simple: true }) ?? 0);
   if (!Number.isInteger(version) || version < 0 || version > CURRENT_SCHEMA_VERSION) {
@@ -344,6 +421,10 @@ function migrate(db: DB): void {
   if (version === 3) {
     migrateToVersionFour(db);
     version = 4;
+  }
+  if (version === 4) {
+    migrateToVersionFive(db);
+    version = 5;
   }
   if (version !== CURRENT_SCHEMA_VERSION) {
     throw new Error(`Database migration did not reach schema version ${CURRENT_SCHEMA_VERSION}`);

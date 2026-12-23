@@ -281,6 +281,17 @@ export function createTools(db: DB) {
 
     const create = db.transaction((): CreateBrainEntryResult => {
       if (idempotencyKey !== undefined) {
+        const terminalized = db.prepare(`
+          SELECT id FROM operation_fences
+          WHERE orgId = ? AND projectId = ? AND operation = ? AND idempotencyKey = ?
+        `).get(ctx.orgId, ctx.projectId, operation, idempotencyKey);
+        if (terminalized) {
+          throw new RouteError(
+            409,
+            "IDEMPOTENCY_OPERATION_TERMINALIZED",
+            "This operation ID was terminalized and cannot be committed",
+          );
+        }
         const existing = db.prepare(`
           SELECT requestHash, responseStatus, responseJson
           FROM idempotency_records
@@ -385,6 +396,90 @@ export function createTools(db: DB) {
       entry,
       status: receipt.responseStatus,
     };
+  };
+
+
+  const brain_operation_terminalize = (ctx: RequestContext, input: unknown) => {
+    const schema = z.object({
+      operationId: z.string().min(1).max(255).regex(/^[\\x21-\\x7E]+$/),
+    }).strict();
+    const { operationId } = schema.parse(input);
+    const operation = "brain.entries.create";
+
+    const terminalize = db.transaction(() => {
+      const receipt = db.prepare(`
+        SELECT requestHash, responseStatus, responseJson
+        FROM idempotency_records
+        WHERE orgId = ? AND projectId = ? AND operation = ? AND idempotencyKey = ?
+      `).get(ctx.orgId, ctx.projectId, operation, operationId) as {
+        requestHash: string;
+        responseStatus: 200 | 201;
+        responseJson: string;
+      } | undefined;
+
+      const existingFence = db.prepare(`
+        SELECT id, createdAt FROM operation_fences
+        WHERE orgId = ? AND projectId = ? AND operation = ? AND idempotencyKey = ?
+      `).get(ctx.orgId, ctx.projectId, operation, operationId) as {
+        id: string;
+        createdAt: string;
+      } | undefined;
+
+      if (receipt && existingFence) {
+        throw new RouteError(
+          409,
+          "IDEMPOTENCY_FENCE_CONFLICT",
+          "Both a committed receipt and a terminal fence exist for the same operation",
+        );
+      }
+
+      if (receipt) {
+        return {
+          found: true as const,
+          entry: verifiedReceiptEntry(db, ctx, receipt),
+          status: receipt.responseStatus,
+        };
+      }
+
+      if (existingFence) {
+        return {
+          found: false as const,
+          terminalized: true as const,
+          fenceId: existingFence.id,
+          terminalizedAt: existingFence.createdAt,
+        };
+      }
+
+      const fenceId = randomUUID();
+      const terminalizedAt = new Date().toISOString();
+      db.prepare(`
+        INSERT INTO operation_fences (id, orgId, projectId, operation, idempotencyKey, createdAt)
+        VALUES (?, ?, ?, ?, ?, ?)
+      `).run(fenceId, ctx.orgId, ctx.projectId, operation, operationId, terminalizedAt);
+
+      const operationIdHash = createHash("sha256").update(operationId, "utf8").digest("hex");
+      db.prepare(`
+        INSERT INTO audit (id, orgId, projectId, userId, action, metaJson, createdAt)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+      `).run(
+        randomUUID(),
+        ctx.orgId,
+        ctx.projectId,
+        ctx.userId,
+        "idempotency.operation_terminalized",
+        JSON.stringify({ operation, operationIdHash }),
+        terminalizedAt,
+      );
+
+      return {
+        found: false as const,
+        terminalized: true as const,
+        fenceId,
+        terminalizedAt,
+      };
+    });
+
+    return terminalize.immediate();
   };
 
   const brain_entry_search = (ctx: RequestContext, input: unknown) => {
@@ -652,6 +747,7 @@ export function createTools(db: DB) {
     audit_list,
     brain_entry_create,
     brain_operation_resolve,
+    brain_operation_terminalize,
     brain_entry_search,
     brain_entry_recent,
     brain_entry_stats,
