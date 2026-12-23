@@ -330,6 +330,37 @@ test("operation fences are tenant-scoped, append-only, and block late idempotenc
     } finally {
       db.close();
     }
+
+    // A terminalization fence is a durable anti-late-write invariant, not
+    // process-local state. Reopening the database must preserve both the
+    // fence and the database trigger that blocks a delayed positive receipt.
+    const restarted = openDb(file);
+    try {
+      const persistedFence = restarted.prepare(
+        "SELECT id, orgId, projectId, operation, idempotencyKey FROM operation_fences WHERE id = ?",
+      ).get("fence-a") as {
+        id: string;
+        orgId: string;
+        projectId: string;
+        operation: string;
+        idempotencyKey: string;
+      } | undefined;
+      assert.deepEqual(persistedFence, {
+        id: "fence-a",
+        orgId: "org-a",
+        projectId: "project-a",
+        operation: "brain.entries.create",
+        idempotencyKey: "late-operation",
+      });
+      assert.throws(() => restarted.prepare(`
+        INSERT INTO idempotency_records
+          (id,orgId,projectId,operation,idempotencyKey,requestHash,responseStatus,responseJson,createdAt)
+        VALUES (?,?,?,?,?,?,?,?,?)
+      `).run("receipt-after-restart", "org-a", "project-a", "brain.entries.create", "late-operation", "hash", 201, "{}", "2026-12-24T00:00:00.000Z"),
+      /operation terminalized/i, "restart must not weaken the permanent terminalization fence");
+    } finally {
+      restarted.close();
+    }
   });
 });
 

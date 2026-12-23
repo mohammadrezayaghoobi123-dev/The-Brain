@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -529,7 +530,15 @@ test("operation terminalization atomically fences a delayed create and is idempo
     assert.equal((db.prepare("SELECT COUNT(*) AS count FROM memories").get() as { count: number }).count, 0);
     assert.equal((db.prepare("SELECT COUNT(*) AS count FROM idempotency_records").get() as { count: number }).count, 0);
     assert.equal((db.prepare("SELECT COUNT(*) AS count FROM operation_fences").get() as { count: number }).count, 1);
-    assert.equal((db.prepare("SELECT COUNT(*) AS count FROM audit WHERE action='idempotency.operation_terminalized'").get() as { count: number }).count, 1);
+    const terminalizationAudit = db.prepare(
+      "SELECT metaJson FROM audit WHERE action='idempotency.operation_terminalized'",
+    ).get() as { metaJson: string } | undefined;
+    assert.ok(terminalizationAudit, "terminalization must append a durable audit event");
+    assert.deepEqual(JSON.parse(terminalizationAudit.metaJson), {
+      operation: "brain.entries.create",
+      operationIdHash: createHash("sha256").update(operationId, "utf8").digest("hex"),
+      fenceId: first.fenceId,
+    });
   });
 });
 
