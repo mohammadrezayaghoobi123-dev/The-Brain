@@ -382,7 +382,7 @@ test("schema v7 protects fenced project and organization identities from FK-off 
       .run("project-a", "org-a", "A");
     app.prepare("INSERT INTO projects(id,orgId,name) VALUES (?,?,?)")
       .run("project-free", "org-a", "Free");
-    app.prepare("INSERT INTO operation_fences (id,orgId,projectId,operation,idempotencyKey,createdAt)")
+    app.prepare("INSERT INTO operation_fences (id,orgId,projectId,operation,idempotencyKey,createdAt) VALUES (?,?,?,?,?,?)")
       .run("fence-a", "org-a", "project-a", "brain.entries.create", "operation-a", "2026-12-24T00:00:00.000Z");
     app.close();
 
@@ -486,7 +486,7 @@ test("schema v7 migrates a clean v6 database atomically and is idempotent", () =
     const seeded = openDb(file);
     seeded.prepare("INSERT INTO orgs(id,name) VALUES (?,?)").run("org-a", "A");
     seeded.prepare("INSERT INTO projects(id,orgId,name) VALUES (?,?,?)").run("project-a", "org-a", "A");
-    seeded.prepare("INSERT INTO operation_fences (id,orgId,projectId,operation,idempotencyKey,createdAt)")
+    seeded.prepare("INSERT INTO operation_fences (id,orgId,projectId,operation,idempotencyKey,createdAt) VALUES (?,?,?,?,?,?)")
       .run("fence-a", "org-a", "project-a", "brain.entries.create", "operation-a", "2026-12-24T00:00:00.000Z");
     seeded.exec(`
       DROP TRIGGER IF EXISTS projects_operation_fence_block_delete;
