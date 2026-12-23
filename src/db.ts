@@ -4,7 +4,7 @@ import path from "node:path";
 
 export type DB = Database.Database;
 
-const CURRENT_SCHEMA_VERSION = 5;
+const CURRENT_SCHEMA_VERSION = 6;
 
 const LEGACY_REQUIRED_COLUMNS: Record<string, string[]> = {
   orgs: ["id", "name", "createdAt"],
@@ -397,6 +397,42 @@ function migrateToVersionFive(db: DB): void {
   transaction.immediate();
 }
 
+
+function migrateToVersionSix(db: DB): void {
+  const transaction = db.transaction(() => {
+    const conflicts = (db.prepare(`
+      SELECT COUNT(*) AS count
+      FROM operation_fences AS f
+      INNER JOIN idempotency_records AS r
+        ON r.orgId = f.orgId
+        AND r.projectId = f.projectId
+        AND r.operation = f.operation
+        AND r.idempotencyKey = f.idempotencyKey
+    `).get() as { count: number }).count;
+
+    if (conflicts > 0) {
+      throw new Error(
+        `Operation terminalization integrity validation failed; receipt_fence_conflicts=${conflicts}. Migration stopped without changing schema version.`,
+      );
+    }
+
+    db.exec(`
+      CREATE TRIGGER IF NOT EXISTS operation_fences_block_existing_receipt
+      BEFORE INSERT ON operation_fences
+      WHEN EXISTS (
+        SELECT 1 FROM idempotency_records r
+        WHERE r.orgId = NEW.orgId
+          AND r.projectId = NEW.projectId
+          AND r.operation = NEW.operation
+          AND r.idempotencyKey = NEW.idempotencyKey
+      )
+      BEGIN SELECT RAISE(ABORT, 'operation already committed'); END;
+    `);
+    db.pragma("user_version = 6");
+  });
+  transaction.immediate();
+}
+
 function migrate(db: DB): void {
   let version = Number(db.pragma("user_version", { simple: true }) ?? 0);
   if (!Number.isInteger(version) || version < 0 || version > CURRENT_SCHEMA_VERSION) {
@@ -422,6 +458,10 @@ function migrate(db: DB): void {
   if (version === 4) {
     migrateToVersionFive(db);
     version = 5;
+  }
+  if (version === 5) {
+    migrateToVersionSix(db);
+    version = 6;
   }
   if (version !== CURRENT_SCHEMA_VERSION) {
     throw new Error(`Database migration did not reach schema version ${CURRENT_SCHEMA_VERSION}`);
