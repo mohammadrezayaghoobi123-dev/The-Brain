@@ -3,7 +3,8 @@
 Date: 2026-12-24
 Repository: `mohammadrezayaghoobi123-dev/The-Brain`
 Implementation branch: `fix/operation-fence-tenant-identity-guards-20261224`
-Immutable implementation base: Backend PR #12 HEAD `8710e723f46204cffce197eecf4c5f61b836d41d`
+Historical starting baseline: Backend PR #12 HEAD `8710e723f46204cffce197eecf4c5f61b836d41d`
+Current candidate HEAD: `80d29754c0e44e5f0a1703d7f280de2b15603015` (two-parent integration merge of schema-v7 implementation `dcf098b53c093e6bf210de13cfdf5ca972a53db0` and updated Backend PR #12 HEAD `c7f1228c32015e8b0194279d7ea47d7ceb30fdf8`)
 Current schema: v6
 Target schema: v7
 
@@ -128,6 +129,6 @@ A future organization/project archival or deletion workflow must preserve fence 
 3. A failed v7 migration leaves schema v6 and every row/trigger unchanged.
 4. A valid v6 database migrates atomically to v7 and remains idempotent on reopen.
 5. A reserved trigger-name collision aborts migration without replacing, skipping, or altering the pre-existing trigger.
-5. The focused test is observed red before production implementation and green afterward.
-6. Full repository test/build and exact-head CI pass; evidence is tied to the exact final commit.
-7. Work remains on this isolated branch. No PR is created unless separately requested; no merge, deploy, Main, Production, API contract, secret, credential, or environment change is made.
+6. The focused test is observed red before production implementation and green afterward.
+7. Full repository test/build and exact-head CI pass; evidence is tied to the exact final commit.
+8. Work remains on this isolated branch. No PR is created unless separately requested; no merge, deploy, Main, Production, API contract, secret, credential, or environment change is made.
