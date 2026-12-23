@@ -464,14 +464,14 @@ function migrateToVersionSeven(db: DB): void {
     }
 
     db.exec(`
-      CREATE TRIGGER IF NOT EXISTS projects_operation_fence_block_delete
+      CREATE TRIGGER projects_operation_fence_block_delete
       BEFORE DELETE ON projects
       WHEN EXISTS (
         SELECT 1 FROM operation_fences f WHERE f.projectId = OLD.id
       )
       BEGIN SELECT RAISE(ABORT, 'operation fence protects project identity'); END;
 
-      CREATE TRIGGER IF NOT EXISTS projects_operation_fence_block_identity_update
+      CREATE TRIGGER projects_operation_fence_block_identity_update
       BEFORE UPDATE OF id ON projects
       WHEN NEW.id <> OLD.id AND EXISTS (
         SELECT 1 FROM operation_fences f
@@ -479,21 +479,21 @@ function migrateToVersionSeven(db: DB): void {
       )
       BEGIN SELECT RAISE(ABORT, 'operation fence protects project identity'); END;
 
-      CREATE TRIGGER IF NOT EXISTS projects_operation_fence_block_identity_insert
+      CREATE TRIGGER projects_operation_fence_block_identity_insert
       BEFORE INSERT ON projects
       WHEN EXISTS (
         SELECT 1 FROM operation_fences f WHERE f.projectId = NEW.id
       )
       BEGIN SELECT RAISE(ABORT, 'operation fence protects project identity'); END;
 
-      CREATE TRIGGER IF NOT EXISTS orgs_operation_fence_block_delete
+      CREATE TRIGGER orgs_operation_fence_block_delete
       BEFORE DELETE ON orgs
       WHEN EXISTS (
         SELECT 1 FROM operation_fences f WHERE f.orgId = OLD.id
       )
       BEGIN SELECT RAISE(ABORT, 'operation fence protects organization identity'); END;
 
-      CREATE TRIGGER IF NOT EXISTS orgs_operation_fence_block_identity_update
+      CREATE TRIGGER orgs_operation_fence_block_identity_update
       BEFORE UPDATE OF id ON orgs
       WHEN NEW.id <> OLD.id AND EXISTS (
         SELECT 1 FROM operation_fences f
@@ -501,7 +501,7 @@ function migrateToVersionSeven(db: DB): void {
       )
       BEGIN SELECT RAISE(ABORT, 'operation fence protects organization identity'); END;
 
-      CREATE TRIGGER IF NOT EXISTS orgs_operation_fence_block_identity_insert
+      CREATE TRIGGER orgs_operation_fence_block_identity_insert
       BEFORE INSERT ON orgs
       WHEN EXISTS (
         SELECT 1 FROM operation_fences f WHERE f.orgId = NEW.id
