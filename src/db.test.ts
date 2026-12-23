@@ -388,6 +388,8 @@ test("schema v7 protects fenced project and organization identities from FK-off 
 
     const external = new Database(file);
     try {
+      external.pragma("foreign_keys = OFF");
+      external.pragma("recursive_triggers = OFF");
       assert.equal(external.pragma("foreign_keys", { simple: true }), 0);
       assert.equal(external.pragma("recursive_triggers", { simple: true }), 0);
 
