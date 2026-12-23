@@ -125,6 +125,14 @@ export function createHttpApp(db: DB, principal: ServicePrincipalConfig | null) 
     }
   });
 
+  app.post("/api/brain/operations/terminalize", (req, res) => {
+    try {
+      res.status(200).json(tools.brain_operation_terminalize(requestContext(res), req.body));
+    } catch (error) {
+      sendError(res, error);
+    }
+  });
+
   app.get("/api/brain/search", (req, res) => {
     try {
       const tagsValue = queryString(req.query.tags);
