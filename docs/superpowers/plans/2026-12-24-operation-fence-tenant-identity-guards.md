@@ -13,6 +13,7 @@
 - Work only on `fix/operation-fence-tenant-identity-guards-20261224`, based on immutable Backend PR #12 HEAD `8710e723f46204cffce197eecf4c5f61b836d41d`.
 - Do not change HTTP/API contracts, data contracts, terminalization semantics, secrets, credentials, environment, Main, or Production.
 - Do not perform production database operations, backup/restore, merge, or deployment.
+- The trigger protection covers row-level DML only; arbitrary DDL and direct database-file tampering remain controlled by filesystem permissions and trusted maintenance procedures.
 - Fences remain append-only and permanent; never cascade, rewrite, expire, delete, or archive them.
 - Migration failure must preserve schema version 6 and every row/trigger.
 - Observe a genuine red test before production implementation; do not call tests-after-only TDD.
@@ -42,6 +43,7 @@ Add tests that:
 7. Assert opening that fixture fails with all three diagnostic counts equal to 1, leaves user_version=6, preserves all fence rows, and installs no v7 trigger.
 8. Assert a clean v6 DB migrates to v7, all six named triggers exist, and a second open is idempotent.
 9. Assert no-fence project/org lifecycle operations are not blanket-disabled.
+10. Create a schema-v6 fixture with a deliberately pre-existing reserved trigger name; assert migration fails atomically and preserves the exact pre-existing trigger definition.
 
 Keep each mutation assertion independent so one failing operation cannot mask another. For REPLACE destination tests, use a second unfenced parent row and attempt to update its primary key to the fenced destination ID.
 
@@ -89,7 +91,7 @@ If clean, create six triggers in the same transaction:
 - project/org BEFORE UPDATE OF id: when NEW.id differs from OLD.id, reject if a fence references either OLD.id or NEW.id;
 - project/org BEFORE INSERT: reject if a fence already references NEW.id.
 
-Use the stable error strings from the design spec. Keep the existing project tenant reassignment trigger intact. Set user_version=7 only after all six triggers have been created.
+Use the stable error strings from the design spec. Create triggers without `IF NOT EXISTS`; an existing reserved trigger name must abort the transaction. Keep the existing project tenant reassignment trigger intact. Set user_version=7 only after all six triggers have been created.
 
 - [ ] **Step 2: Verify the focused green result**
 
@@ -128,7 +130,7 @@ Inspect all GitHub Actions runs for the exact final SHA. Require Node 22 and Nod
 
 - [ ] **Step 3: Verify migration invariants against the final source**
 
-Check all six trigger definitions, all three independent preflight queries, rollback semantics, and schema-version sequencing against the approved design.
+Check all six trigger definitions, reserved-name collision behavior, all three independent preflight queries, rollback semantics, and schema-version sequencing against the approved design.
 
 - [ ] **Step 4: Report exact evidence**
 
