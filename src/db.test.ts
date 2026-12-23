@@ -57,7 +57,7 @@ test("unversioned legacy database upgrades without losing existing rows", () => 
     createLegacyDatabase(file);
     const db = openDb(file);
     try {
-      assert.equal(db.pragma("user_version", { simple: true }), 6);
+      assert.equal(db.pragma("user_version", { simple: true }), 7);
       const row = db.prepare("SELECT id, content, tags, summary, sourceJson FROM memories WHERE id='memory-a'").get() as {
         id: string; content: string; tags: string; summary: string | null; sourceJson: string | null;
       };
