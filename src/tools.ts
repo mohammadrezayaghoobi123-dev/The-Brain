@@ -469,7 +469,7 @@ export function createTools(db: DB) {
         ctx.projectId,
         ctx.userId,
         "idempotency.operation_terminalized",
-        JSON.stringify({ operation, operationIdHash }),
+        JSON.stringify({ operation, operationIdHash, fenceId }),
         terminalizedAt,
       );
 
