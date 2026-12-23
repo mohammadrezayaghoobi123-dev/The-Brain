@@ -299,18 +299,18 @@ test("operation fences are tenant-scoped, append-only, and block late idempotenc
         INSERT INTO idempotency_records
           (id,orgId,projectId,operation,idempotencyKey,requestHash,responseStatus,responseJson,createdAt)
         VALUES (?,?,?,?,?,?,?,?,?)
-      `).run("receipt-late", "org-a", "project-a", "brain.entries.create", "late-operation", "hash", 201, "{}", "2026-12-23T00:00:01.000Z"), /operation terminalized/i);
+      `).run("receipt-late", "org-a", "project-a", "brain.entries.create", "late-operation", "hash", 201, "{}", "2026-12-23T00:00:01.000Z"), /operation terminalized/i, "late receipt insert must be blocked");
 
       assert.throws(() => db.prepare(`
         INSERT INTO operation_fences (id,orgId,projectId,operation,idempotencyKey,createdAt)
         VALUES (?,?,?,?,?,?)
-      `).run("fence-cross-tenant", "org-a", "project-b", "brain.entries.create", "cross-tenant", "2026-12-23T00:00:00.000Z"), /tenant scope mismatch/i);
+      `).run("fence-cross-tenant", "org-a", "project-b", "brain.entries.create", "cross-tenant", "2026-12-23T00:00:00.000Z"), /tenant scope mismatch/i, "cross-tenant fence insert must be blocked");
 
       assert.throws(() => db.prepare("UPDATE operation_fences SET createdAt=? WHERE id=?")
-        .run("2026-12-24T00:00:00.000Z", "fence-a"), /append-only/i);
+        .run("2026-12-24T00:00:00.000Z", "fence-a"), /append-only/i, "operation fence update must be blocked");
       assert.throws(() => db.prepare("DELETE FROM operation_fences WHERE id=?")
-        .run("fence-a"), /append-only/i);
-      assert.throws(() => db.prepare("UPDATE projects SET orgId='org-b' WHERE id='project-a'"), /tenant scope mismatch/i);
+        .run("fence-a"), /append-only/i, "operation fence delete must be blocked");
+      assert.throws(() => db.prepare("UPDATE projects SET orgId='org-b' WHERE id='project-a'"), /tenant scope mismatch/i, "project scope change must be blocked after fencing");
 
       assert.equal((db.prepare("SELECT COUNT(*) AS count FROM operation_fences").get() as { count: number }).count, 1);
       assert.equal((db.prepare("SELECT COUNT(*) AS count FROM idempotency_records").get() as { count: number }).count, 0);
