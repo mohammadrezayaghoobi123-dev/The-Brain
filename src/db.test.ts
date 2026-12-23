@@ -629,3 +629,122 @@ test("schema v7 migration fails closed on a pre-existing reserved trigger name",
     }
   });
 });
+
+
+test("SQLite online backup preserves terminal fences, audit provenance, and anti-late-write triggers after restore", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "the-brain-db-backup-test-"));
+  const sourceFile = path.join(dir, "source.sqlite");
+  const backupFile = path.join(dir, "backup.sqlite");
+  try {
+    const source = openDb(sourceFile);
+    try {
+      source.prepare("INSERT INTO orgs(id,name) VALUES (?,?)").run("org-backup", "Backup");
+      source.prepare("INSERT INTO users(id,orgId,email,role) VALUES (?,?,?,?)")
+        .run("user-backup", "org-backup", "backup@example.invalid", "service");
+      source.prepare("INSERT INTO projects(id,orgId,name) VALUES (?,?,?)")
+        .run("project-backup", "org-backup", "Backup");
+
+      const commitFenceAndAudit = source.transaction(() => {
+        source.prepare(`
+          INSERT INTO operation_fences (id,orgId,projectId,operation,idempotencyKey,createdAt)
+          VALUES (?,?,?,?,?,?)
+        `).run(
+          "fence-backup",
+          "org-backup",
+          "project-backup",
+          "brain.entries.create",
+          "operation-backup",
+          "2026-12-24T00:00:00.000Z",
+        );
+        source.prepare(`
+          INSERT INTO audit (id,orgId,projectId,userId,action,metaJson,createdAt)
+          VALUES (?,?,?,?,?,?,?)
+        `).run(
+          "audit-backup",
+          "org-backup",
+          "project-backup",
+          "user-backup",
+          "idempotency.operation_terminalized",
+          JSON.stringify({ operation: "brain.entries.create", fenceId: "fence-backup" }),
+          "2026-12-24T00:00:00.000Z",
+        );
+      });
+      commitFenceAndAudit.immediate();
+
+      assert.equal(source.pragma("journal_mode", { simple: true }), "wal");
+      await source.backup(backupFile);
+    } finally {
+      source.close();
+    }
+
+    const restored = openDb(backupFile);
+    try {
+      assert.equal(restored.pragma("user_version", { simple: true }), 7);
+      assert.equal(restored.pragma("integrity_check", { simple: true }), "ok");
+      assert.deepEqual(restored.prepare(
+        "SELECT id, orgId, projectId, operation, idempotencyKey FROM operation_fences WHERE id = ?",
+      ).get("fence-backup"), {
+        id: "fence-backup",
+        orgId: "org-backup",
+        projectId: "project-backup",
+        operation: "brain.entries.create",
+        idempotencyKey: "operation-backup",
+      });
+      const audit = restored.prepare(
+        "SELECT action, metaJson FROM audit WHERE id = ?",
+      ).get("audit-backup") as { action: string; metaJson: string };
+      assert.equal(audit.action, "idempotency.operation_terminalized");
+      assert.deepEqual(JSON.parse(audit.metaJson), {
+        operation: "brain.entries.create",
+        fenceId: "fence-backup",
+      });
+      assert.ok(restored.prepare(
+        "SELECT 1 FROM sqlite_master WHERE type='trigger' AND name='idempotency_fence_blocks_receipt_insert'",
+      ).get());
+
+      for (const triggerName of [
+        "projects_operation_fence_block_delete",
+        "projects_operation_fence_block_identity_update",
+        "projects_operation_fence_block_identity_insert",
+        "orgs_operation_fence_block_delete",
+        "orgs_operation_fence_block_identity_update",
+        "orgs_operation_fence_block_identity_insert",
+      ]) {
+        assert.ok(
+          restored.prepare("SELECT 1 FROM sqlite_master WHERE type='trigger' AND name=?").get(triggerName),
+          `restored backup must retain ${triggerName}`,
+        );
+      }
+      assert.throws(() => restored.prepare("DELETE FROM projects WHERE id = ?").run("project-backup"),
+        /operation fence protects project identity/i);
+      assert.throws(() => restored.prepare("UPDATE projects SET id = NULL WHERE id = ?").run("project-backup"),
+        /operation fence protects project identity/i);
+      assert.throws(() => restored.prepare("DELETE FROM orgs WHERE id = ?").run("org-backup"),
+        /operation fence protects organization identity/i);
+      assert.throws(() => restored.prepare("UPDATE orgs SET id = NULL WHERE id = ?").run("org-backup"),
+        /operation fence protects organization identity/i);
+
+      assert.throws(() => restored.prepare(`
+        INSERT INTO idempotency_records
+          (id,orgId,projectId,operation,idempotencyKey,requestHash,responseStatus,responseJson,createdAt)
+        VALUES (?,?,?,?,?,?,?,?,?)
+      `).run(
+        "receipt-after-restore",
+        "org-backup",
+        "project-backup",
+        "brain.entries.create",
+        "operation-backup",
+        "hash",
+        201,
+        "{}",
+        "2026-12-24T00:00:01.000Z",
+      ), /operation terminalized/i, "restored backup must still reject a late receipt");
+      assert.throws(() => restored.prepare("DELETE FROM operation_fences WHERE id = ?")
+        .run("fence-backup"), /append-only/i, "restored backup must retain immutable fences");
+    } finally {
+      restored.close();
+    }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
