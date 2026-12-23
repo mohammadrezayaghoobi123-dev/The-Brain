@@ -15,7 +15,7 @@ SQLite foreign-key enforcement is connection-local. A separate maintenance conne
 
 There is a second SQLite-specific bypass: `INSERT OR REPLACE` may delete a conflicting row without firing DELETE triggers when `PRAGMA recursive_triggers=OFF` (the default on a raw connection). Therefore DELETE triggers alone are insufficient. `UPDATE OR REPLACE` can also delete a conflicting destination row. The design must reject these replacement paths at BEFORE INSERT / BEFORE UPDATE boundaries, without relying on recursive trigger settings.
 
-This is a preventive integrity repair. It does **not** assert that any live database is corrupted.
+This is a preventive integrity repair. It does **not** assert that any live database is corrupted. The protection boundary is row-level DML (INSERT, UPDATE, DELETE) through SQLite connections. SQLite row triggers cannot prevent a process with schema-level access from executing `DROP TABLE`, `ALTER TABLE`, enabling `writable_schema`, or modifying the database file directly; those threats require operating-system file permissions and a trusted migration/maintenance process and are not claimed to be covered here.
 
 ## 2. Approaches considered
 
@@ -116,13 +116,14 @@ Excluded:
 - changes to terminalization endpoint semantics;
 - fence retention, garbage collection, archival, tenant-deletion workflows, or ID generation;
 - production database operations, backup/restore, secrets, credentials, environment changes;
+- defense against arbitrary schema DDL or direct database-file tampering, which must be controlled by filesystem permissions and trusted maintenance procedures;
 - Main changes, merge, or deployment.
 
 A future organization/project archival or deletion workflow must preserve fence identity and provenance and requires a separate design and approval.
 
 ## 7. Acceptance criteria
 
-1. Ordinary DELETE, primary-key UPDATE, INSERT OR REPLACE, and UPDATE OR REPLACE cannot remove, re-key, or replace a fenced project/organization identity even when both `foreign_keys` and `recursive_triggers` are OFF on the external connection.
+1. Ordinary row-level DELETE, primary-key UPDATE, INSERT OR REPLACE, and UPDATE OR REPLACE cannot remove, re-key, or replace a fenced project/organization identity even when both `foreign_keys` and `recursive_triggers` are OFF on the external connection.
 2. All three preflight categories are independently detected and reported.
 3. A failed v7 migration leaves schema v6 and every row/trigger unchanged.
 4. A valid v6 database migrates atomically to v7 and remains idempotent on reopen.
