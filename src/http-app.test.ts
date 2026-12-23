@@ -661,3 +661,95 @@ test("operation terminalization rolls back its fence when audit persistence fail
     assert.equal((db.prepare("SELECT COUNT(*) AS count FROM memories").get() as { count: number }).count, 1);
   });
 });
+
+
+test("concurrent create and terminalize across independent SQLite connections have exactly one safe winner", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "the-brain-terminalize-race-"));
+  const databasePath = path.join(dir, "brain.sqlite");
+  const dbA = openDb(databasePath);
+  dbA.prepare("INSERT INTO orgs(id,name) VALUES (?,?)").run("org-a", "A");
+  dbA.prepare("INSERT INTO users(id,orgId,email,role) VALUES (?,?,?,?)")
+    .run("user-a", "org-a", "a@example.invalid", "service");
+  dbA.prepare("INSERT INTO projects(id,orgId,name) VALUES (?,?,?)")
+    .run("project-a", "org-a", "A");
+  const dbB = openDb(databasePath);
+  const serverA = createHttpApp(dbA, principal).listen(0, "127.0.0.1");
+  const serverB = createHttpApp(dbB, principal).listen(0, "127.0.0.1");
+  await Promise.all([once(serverA, "listening"), once(serverB, "listening")]);
+  const addressA = serverA.address() as AddressInfo;
+  const addressB = serverB.address() as AddressInfo;
+  const baseA = `http://127.0.0.1:${addressA.port}`;
+  const baseB = `http://127.0.0.1:${addressB.port}`;
+  const operationId = "cross-connection-create-terminalize-race";
+  const headers = {
+    Authorization: `Bearer ${principal.apiToken}`,
+    "Content-Type": "application/json",
+  };
+
+  try {
+    const [createResponse, terminalizeResponse] = await Promise.all([
+      fetch(baseA + "/api/brain/entries", {
+        method: "POST",
+        headers: { ...headers, "Idempotency-Key": operationId },
+        body: JSON.stringify(payload),
+      }),
+      fetch(baseB + "/api/brain/operations/terminalize", {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ operationId }),
+      }),
+    ]);
+    const createBody = await createResponse.json() as { id?: string; code?: string };
+    const terminalizeBody = await terminalizeResponse.json() as {
+      found: boolean;
+      terminalized?: boolean;
+      fenceId?: string;
+      terminalizedAt?: string;
+      entry?: { id: string };
+    };
+
+    assert.equal(terminalizeResponse.status, 200);
+    assert.ok(createResponse.status === 201 || createResponse.status === 409);
+    const memoryCount = (dbA.prepare("SELECT COUNT(*) AS count FROM memories").get() as { count: number }).count;
+    const receiptCount = (dbA.prepare("SELECT COUNT(*) AS count FROM idempotency_records").get() as { count: number }).count;
+    const fenceCount = (dbA.prepare("SELECT COUNT(*) AS count FROM operation_fences").get() as { count: number }).count;
+    const auditCount = (dbA.prepare("SELECT COUNT(*) AS count FROM audit WHERE action='idempotency.operation_terminalized'").get() as { count: number }).count;
+
+    if (createResponse.status === 201) {
+      assert.equal(terminalizeBody.found, true, "create winner must be returned as the verified positive receipt");
+      assert.equal(terminalizeBody.entry?.id, createBody.id);
+      assert.equal(fenceCount, 0, "a committed create must never coexist with a terminalization fence");
+      assert.equal(memoryCount, 1);
+      assert.equal(receiptCount, 1);
+      assert.equal(auditCount, 0);
+    } else {
+      assert.equal(createBody.code, "IDEMPOTENCY_OPERATION_TERMINALIZED");
+      assert.deepEqual(terminalizeBody.found, false);
+      assert.equal(terminalizeBody.terminalized, true, "terminalize winner must return a committed fence");
+      assert.match(terminalizeBody.fenceId ?? "", /^[0-9a-f-]{36}$/i);
+      assert.ok(Number.isFinite(Date.parse(terminalizeBody.terminalizedAt ?? "")));
+      assert.equal(fenceCount, 1);
+      assert.equal(memoryCount, 0, "a fenced operation must never leave a memory row");
+      assert.equal(receiptCount, 0, "a fenced operation must never leave a positive receipt");
+      assert.equal(auditCount, 1, "the terminalization fence and audit event must commit together");
+
+      const delayedRetry = await fetch(baseA + "/api/brain/entries", {
+        method: "POST",
+        headers: { ...headers, "Idempotency-Key": operationId },
+        body: JSON.stringify(payload),
+      });
+      assert.equal(delayedRetry.status, 409);
+      assert.equal((await delayedRetry.json() as { code: string }).code, "IDEMPOTENCY_OPERATION_TERMINALIZED");
+      assert.equal((dbA.prepare("SELECT COUNT(*) AS count FROM memories").get() as { count: number }).count, 0);
+    }
+  } finally {
+    await Promise.all([serverA, serverB].map(server =>
+      new Promise<void>((resolve, reject) =>
+        server.close(error => error ? reject(error) : resolve()),
+      ),
+    ));
+    dbB.close();
+    dbA.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
