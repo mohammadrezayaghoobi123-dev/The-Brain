@@ -34,7 +34,7 @@ A fence permanently protects both referenced identity values:
 - `projects.id` while any fence references that project ID;
 - `orgs.id` while any fence references that organization ID.
 
-The migration must create these eight guards:
+The migration must create these six guards:
 
 | Table | Event | Guard condition |
 |---|---|---|
@@ -45,7 +45,7 @@ The migration must create these eight guards:
 | orgs | BEFORE UPDATE OF id | `NEW.id <> OLD.id` and a fence references either `OLD.id` or `NEW.id` |
 | orgs | BEFORE INSERT | A fence already references `NEW.id` as `orgId` |
 
-The table above lists six event guards; the project and org UPDATE guards each protect both source and destination identities, and the INSERT guards close INSERT OR REPLACE. (No separate trigger is needed for an UPSERT DO UPDATE branch because it invokes the corresponding UPDATE trigger.)
+The table above lists six distinct triggers. The project and org UPDATE triggers each protect both source and destination identities, and the INSERT triggers close INSERT OR REPLACE. (No separate trigger is needed for an UPSERT DO UPDATE branch because it invokes the corresponding UPDATE trigger.)
 
 Use stable explicit errors, e.g. `operation fence protects project identity` and `operation fence protects organization identity`. Keep the existing v5 project-tenant reassignment guard; do not weaken or replace it.
 
@@ -68,7 +68,7 @@ If any count is non-zero:
 - preserve every existing row and all pre-existing triggers exactly.
 
 If all counts are zero:
-- create all eight guards in the same immediate transaction;
+- create all six guards in the same immediate transaction;
 - set `PRAGMA user_version = 7` as the final migration statement;
 - commit atomically.
 
@@ -99,7 +99,7 @@ Opening the fixture through `openDb` must fail with all three counts equal to 1.
 
 ### 5.3 Successful migration and lifecycle
 - A clean v6 database migrates to v7.
-- All eight named triggers exist.
+- All six named triggers exist.
 - Reopening a v7 database succeeds without duplicate objects or data changes.
 - With no fence references, ordinary project/org deletion and identity changes remain possible subject to the pre-existing foreign-key and application constraints.
 - Existing terminalization, receipt/fence conflict, append-only, tenant-scope, and create-vs-terminalize race tests remain green.
