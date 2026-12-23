@@ -435,6 +435,7 @@ export function createTools(db: DB) {
 
       if (receipt) {
         return {
+          operationId,
           found: true as const,
           entry: verifiedReceiptEntry(db, ctx, receipt),
           status: receipt.responseStatus,
@@ -443,6 +444,7 @@ export function createTools(db: DB) {
 
       if (existingFence) {
         return {
+          operationId,
           found: false as const,
           terminalized: true as const,
           fenceId: existingFence.id,
@@ -472,6 +474,7 @@ export function createTools(db: DB) {
       );
 
       return {
+        operationId,
         found: false as const,
         terminalized: true as const,
         fenceId,
