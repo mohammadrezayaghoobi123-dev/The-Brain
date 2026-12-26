@@ -1126,7 +1126,7 @@ test("schema v2 migration fails closed on a pre-existing reserved idempotency vi
       DROP TABLE operation_fences;
       DROP TABLE idempotency_records;
       DROP INDEX idx_memories_active_org_project_created;
-      DROP INDEX idx_idempotency_created;
+      DROP INDEX IF EXISTS idx_idempotency_created;
       CREATE VIEW idempotency_records AS SELECT id FROM memories;
     `);
     const original = seeded.prepare("SELECT sql FROM sqlite_master WHERE type='view' AND name='idempotency_records'").get() as { sql: string };
@@ -1164,7 +1164,7 @@ test("schema v5 migration fails closed on a pre-existing reserved operation fenc
       DROP TRIGGER orgs_operation_fence_block_identity_update;
       DROP TRIGGER orgs_operation_fence_block_identity_insert;
       DROP TABLE operation_fences;
-      DROP INDEX idx_operation_fences_created;
+      DROP INDEX IF EXISTS idx_operation_fences_created;
       CREATE VIEW operation_fences AS SELECT id FROM audit;
     `);
     const original = seeded.prepare("SELECT sql FROM sqlite_master WHERE type='view' AND name='operation_fences'").get() as { sql: string };
