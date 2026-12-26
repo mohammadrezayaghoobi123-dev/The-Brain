@@ -969,7 +969,13 @@ test("schema v2 migration fails closed on a pre-existing reserved idempotency ta
   withTempDb((file) => {
     seedSchemaVersionOneWithoutVersionTwoObjects(file);
     const raw = new Database(file);
-    raw.exec("CREATE TABLE idempotency_records (id TEXT PRIMARY KEY)");
+    raw.exec(`
+      CREATE TABLE idempotency_records (
+        id TEXT PRIMARY KEY, orgId TEXT NOT NULL, projectId TEXT NOT NULL,
+        operation TEXT NOT NULL, idempotencyKey TEXT NOT NULL, requestHash TEXT NOT NULL,
+        responseStatus INTEGER NOT NULL, responseJson TEXT NOT NULL, createdAt TEXT NOT NULL
+      )
+    `);
     raw.close();
 
     assert.throws(() => openDb(file), /schema v2 migration.*idempotency_records/i);
@@ -978,9 +984,9 @@ test("schema v2 migration fails closed on a pre-existing reserved idempotency ta
       assert.equal(verify.pragma("user_version", { simple: true }), 1);
       assert.deepEqual(
         verify.prepare("PRAGMA table_info(idempotency_records)").all().map((row: any) => row.name),
-        ["id"],
+        ["id", "orgId", "projectId", "operation", "idempotencyKey", "requestHash", "responseStatus", "responseJson", "createdAt"],
       );
-      assert.equal(verify.prepare("SELECT 1 FROM sqlite_master WHERE type='index' AND name='idx_idempotency_created'").get(), undefined);
+      assert.equal(verify.prepare("SELECT 1 FROM sqlite_master WHERE type='index' AND name='idx_memories_active_org_project_created'").get(), undefined);
     } finally {
       verify.close();
     }
@@ -991,15 +997,15 @@ test("schema v2 migration fails closed on a pre-existing reserved index name", (
   withTempDb((file) => {
     seedSchemaVersionOneWithoutVersionTwoObjects(file);
     const raw = new Database(file);
-    raw.exec("CREATE INDEX idx_idempotency_created ON audit(createdAt)");
+    raw.exec("CREATE INDEX idx_memories_active_org_project_created ON audit(createdAt)");
     raw.close();
 
-    assert.throws(() => openDb(file), /schema v2 migration.*idx_idempotency_created/i);
+    assert.throws(() => openDb(file), /schema v2 migration.*idx_memories_active_org_project_created/i);
     const verify = new Database(file);
     try {
       assert.equal(verify.pragma("user_version", { simple: true }), 1);
       assert.equal(verify.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='idempotency_records'").get(), undefined);
-      const index = verify.prepare("SELECT sql FROM sqlite_master WHERE type='index' AND name='idx_idempotency_created'").get() as { sql: string } | undefined;
+      const index = verify.prepare("SELECT sql FROM sqlite_master WHERE type='index' AND name='idx_memories_active_org_project_created'").get() as { sql: string } | undefined;
       assert.ok(index);
       assert.match(index.sql, /ON audit\(createdAt\)/i);
     } finally {
@@ -1012,7 +1018,12 @@ test("schema v5 migration fails closed on a pre-existing reserved operation_fenc
   withTempDb((file) => {
     seedSchemaVersionFourWithoutVersionFiveObjects(file);
     const raw = new Database(file);
-    raw.exec("CREATE TABLE operation_fences (id TEXT PRIMARY KEY)");
+    raw.exec(`
+      CREATE TABLE operation_fences (
+        id TEXT PRIMARY KEY, orgId TEXT NOT NULL, projectId TEXT NOT NULL,
+        operation TEXT NOT NULL, idempotencyKey TEXT NOT NULL, createdAt TEXT NOT NULL
+      )
+    `);
     raw.close();
 
     assert.throws(() => openDb(file), /schema v5 migration.*operation_fences/i);
@@ -1021,7 +1032,7 @@ test("schema v5 migration fails closed on a pre-existing reserved operation_fenc
       assert.equal(verify.pragma("user_version", { simple: true }), 4);
       assert.deepEqual(
         verify.prepare("PRAGMA table_info(operation_fences)").all().map((row: any) => row.name),
-        ["id"],
+        ["id", "orgId", "projectId", "operation", "idempotencyKey", "createdAt"],
       );
       assert.equal(verify.prepare("SELECT 1 FROM sqlite_master WHERE type='index' AND name='idx_operation_fences_created'").get(), undefined);
     } finally {
