@@ -926,3 +926,169 @@ test("schema v4 migration fails closed on a pre-existing audit insert guard trig
     }
   });
 });
+
+
+test("schema v2 migration fails closed on a pre-existing idempotency table name", () => {
+  withTempDb((file) => {
+    const seeded = openDb(file);
+    seeded.exec(`
+      DROP TRIGGER audit_append_only_update;
+      DROP TRIGGER audit_append_only_delete;
+      DROP TRIGGER audit_append_only_insert;
+      DROP TRIGGER memories_tenant_scope_insert;
+      DROP TRIGGER memories_tenant_scope_update;
+      DROP TRIGGER audit_tenant_scope_insert;
+      DROP TRIGGER audit_tenant_scope_update;
+      DROP TRIGGER idempotency_tenant_scope_insert;
+      DROP TRIGGER idempotency_tenant_scope_update;
+      DROP TRIGGER users_tenant_scope_update;
+      DROP TRIGGER projects_tenant_scope_update;
+      DROP TRIGGER operation_fences_tenant_scope_insert;
+      DROP TRIGGER operation_fences_append_only_insert;
+      DROP TRIGGER operation_fences_append_only_update;
+      DROP TRIGGER operation_fences_append_only_delete;
+      DROP TRIGGER idempotency_fence_blocks_receipt_insert;
+      DROP TRIGGER idempotency_fence_blocks_receipt_update;
+      DROP TRIGGER operation_fences_project_scope_update;
+      DROP TRIGGER operation_fences_block_existing_receipt;
+      DROP TRIGGER projects_operation_fence_block_delete;
+      DROP TRIGGER projects_operation_fence_block_identity_update;
+      DROP TRIGGER projects_operation_fence_block_identity_insert;
+      DROP TRIGGER orgs_operation_fence_block_delete;
+      DROP TRIGGER orgs_operation_fence_block_identity_update;
+      DROP TRIGGER orgs_operation_fence_block_identity_insert;
+      DROP TABLE operation_fences;
+    `);
+    seeded.pragma("user_version = 1");
+    seeded.close();
+
+    assert.throws(() => openDb(file), /schema v2 migration.*idempotency_records/i);
+    const verify = new Database(file);
+    try {
+      assert.equal(verify.pragma("user_version", { simple: true }), 1);
+      assert.ok(verify.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='idempotency_records'").get());
+    } finally {
+      verify.close();
+    }
+  });
+});
+
+test("schema v2 migration fails closed on a pre-existing reserved index name", () => {
+  withTempDb((file) => {
+    const seeded = openDb(file);
+    seeded.exec(`
+      DROP TRIGGER audit_append_only_update;
+      DROP TRIGGER audit_append_only_delete;
+      DROP TRIGGER audit_append_only_insert;
+      DROP TRIGGER memories_tenant_scope_insert;
+      DROP TRIGGER memories_tenant_scope_update;
+      DROP TRIGGER audit_tenant_scope_insert;
+      DROP TRIGGER audit_tenant_scope_update;
+      DROP TRIGGER idempotency_tenant_scope_insert;
+      DROP TRIGGER idempotency_tenant_scope_update;
+      DROP TRIGGER users_tenant_scope_update;
+      DROP TRIGGER projects_tenant_scope_update;
+      DROP TRIGGER operation_fences_tenant_scope_insert;
+      DROP TRIGGER operation_fences_append_only_insert;
+      DROP TRIGGER operation_fences_append_only_update;
+      DROP TRIGGER operation_fences_append_only_delete;
+      DROP TRIGGER idempotency_fence_blocks_receipt_insert;
+      DROP TRIGGER idempotency_fence_blocks_receipt_update;
+      DROP TRIGGER operation_fences_project_scope_update;
+      DROP TRIGGER operation_fences_block_existing_receipt;
+      DROP TRIGGER projects_operation_fence_block_delete;
+      DROP TRIGGER projects_operation_fence_block_identity_update;
+      DROP TRIGGER projects_operation_fence_block_identity_insert;
+      DROP TRIGGER orgs_operation_fence_block_delete;
+      DROP TRIGGER orgs_operation_fence_block_identity_update;
+      DROP TRIGGER orgs_operation_fence_block_identity_insert;
+      DROP TABLE operation_fences;
+      DROP TABLE idempotency_records;
+      DROP INDEX idx_memories_active_org_project_created;
+    `);
+    seeded.exec("CREATE INDEX idx_memories_active_org_project_created ON memories(content)");
+    seeded.pragma("user_version = 1");
+    seeded.close();
+
+    assert.throws(() => openDb(file), /schema v2 migration.*idx_memories_active_org_project_created/i);
+    const verify = new Database(file);
+    try {
+      assert.equal(verify.pragma("user_version", { simple: true }), 1);
+      const index = verify.prepare("SELECT sql FROM sqlite_master WHERE type='index' AND name='idx_memories_active_org_project_created'").get() as { sql: string } | undefined;
+      assert.ok(index);
+      assert.match(index.sql, /ON memories\(content\)/i);
+    } finally {
+      verify.close();
+    }
+  });
+});
+
+test("schema v5 migration fails closed on a pre-existing operation fence table name", () => {
+  withTempDb((file) => {
+    const seeded = openDb(file);
+    seeded.exec(`
+      DROP TRIGGER operation_fences_tenant_scope_insert;
+      DROP TRIGGER operation_fences_append_only_insert;
+      DROP TRIGGER operation_fences_append_only_update;
+      DROP TRIGGER operation_fences_append_only_delete;
+      DROP TRIGGER idempotency_fence_blocks_receipt_insert;
+      DROP TRIGGER idempotency_fence_blocks_receipt_update;
+      DROP TRIGGER operation_fences_project_scope_update;
+      DROP TRIGGER operation_fences_block_existing_receipt;
+      DROP TRIGGER projects_operation_fence_block_delete;
+      DROP TRIGGER projects_operation_fence_block_identity_update;
+      DROP TRIGGER projects_operation_fence_block_identity_insert;
+      DROP TRIGGER orgs_operation_fence_block_delete;
+      DROP TRIGGER orgs_operation_fence_block_identity_update;
+      DROP TRIGGER orgs_operation_fence_block_identity_insert;
+    `);
+    seeded.pragma("user_version = 4");
+    seeded.close();
+
+    assert.throws(() => openDb(file), /schema v5 migration.*operation_fences/i);
+    const verify = new Database(file);
+    try {
+      assert.equal(verify.pragma("user_version", { simple: true }), 4);
+      assert.ok(verify.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='operation_fences'").get());
+    } finally {
+      verify.close();
+    }
+  });
+});
+
+test("schema v5 migration fails closed on a pre-existing reserved index name", () => {
+  withTempDb((file) => {
+    const seeded = openDb(file);
+    seeded.exec(`
+      DROP TRIGGER operation_fences_tenant_scope_insert;
+      DROP TRIGGER operation_fences_append_only_insert;
+      DROP TRIGGER operation_fences_append_only_update;
+      DROP TRIGGER operation_fences_append_only_delete;
+      DROP TRIGGER idempotency_fence_blocks_receipt_insert;
+      DROP TRIGGER idempotency_fence_blocks_receipt_update;
+      DROP TRIGGER operation_fences_project_scope_update;
+      DROP TRIGGER operation_fences_block_existing_receipt;
+      DROP TRIGGER projects_operation_fence_block_delete;
+      DROP TRIGGER projects_operation_fence_block_identity_update;
+      DROP TRIGGER projects_operation_fence_block_identity_insert;
+      DROP TRIGGER orgs_operation_fence_block_delete;
+      DROP TRIGGER orgs_operation_fence_block_identity_update;
+      DROP TRIGGER orgs_operation_fence_block_identity_insert;
+      DROP TABLE operation_fences;
+    `);
+    seeded.exec("CREATE INDEX idx_operation_fences_created ON audit(action)");
+    seeded.pragma("user_version = 4");
+    seeded.close();
+
+    assert.throws(() => openDb(file), /schema v5 migration.*idx_operation_fences_created/i);
+    const verify = new Database(file);
+    try {
+      assert.equal(verify.pragma("user_version", { simple: true }), 4);
+      const index = verify.prepare("SELECT sql FROM sqlite_master WHERE type='index' AND name='idx_operation_fences_created'").get() as { sql: string } | undefined;
+      assert.ok(index);
+      assert.match(index.sql, /ON audit\(action\)/i);
+    } finally {
+      verify.close();
+    }
+  });
+});
