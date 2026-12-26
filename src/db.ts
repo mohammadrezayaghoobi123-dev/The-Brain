@@ -140,12 +140,12 @@ function migrateToVersionOne(db: DB): void {
 
 function migrateToVersionTwo(db: DB): void {
   const transaction = db.transaction(() => {
+    assertNoReservedTriggerNames(db, ["audit_append_only_update", "audit_append_only_delete"], 2);
     assertNoReservedSchemaObjects(db, [
       { type: "table", name: "idempotency_records" },
       { type: "index", name: "idx_memories_active_org_project_created" },
       { type: "index", name: "idx_idempotency_created" },
     ], 2);
-    assertNoReservedTriggerNames(db, ["audit_append_only_update", "audit_append_only_delete"], 2);
     const memoryColumns = tableColumns(db, "memories");
     const additions: Array<[string, string]> = [
       ["summary", "TEXT"],
