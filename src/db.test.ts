@@ -1198,7 +1198,7 @@ test("schema v2 migration fails closed on a pre-existing reserved idempotency in
       assert.equal(verify.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='idempotency_records'").get(), undefined);
       const index = verify.prepare("SELECT sql FROM sqlite_master WHERE type='index' AND name='idx_idempotency_created'").get() as { sql: string } | undefined;
       assert.ok(index);
-      assert.match(index.sql, /ON audit\\(createdAt\\)/i);
+      assert.match(index.sql, /ON audit\(createdAt\)/i);
     } finally {
       verify.close();
     }
