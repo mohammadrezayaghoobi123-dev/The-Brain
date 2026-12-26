@@ -748,3 +748,81 @@ test("SQLite online backup preserves terminal fences, audit provenance, and anti
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+
+test("schema v5 migration fails closed on a pre-existing terminalization trigger name", () => {
+  withTempDb((file) => {
+    const seeded = openDb(file);
+    seeded.exec(`
+      DROP TRIGGER IF EXISTS operation_fences_tenant_scope_insert;
+      DROP TRIGGER IF EXISTS operation_fences_append_only_insert;
+      DROP TRIGGER IF EXISTS operation_fences_append_only_update;
+      DROP TRIGGER IF EXISTS operation_fences_append_only_delete;
+      DROP TRIGGER IF EXISTS idempotency_fence_blocks_receipt_insert;
+      DROP TRIGGER IF EXISTS idempotency_fence_blocks_receipt_update;
+      DROP TRIGGER IF EXISTS operation_fences_project_scope_update;
+      DROP TRIGGER IF EXISTS operation_fences_block_existing_receipt;
+      DROP TRIGGER IF EXISTS projects_operation_fence_block_delete;
+      DROP TRIGGER IF EXISTS projects_operation_fence_block_identity_update;
+      DROP TRIGGER IF EXISTS projects_operation_fence_block_identity_insert;
+      DROP TRIGGER IF EXISTS orgs_operation_fence_block_delete;
+      DROP TRIGGER IF EXISTS orgs_operation_fence_block_identity_update;
+      DROP TRIGGER IF EXISTS orgs_operation_fence_block_identity_insert;
+      DROP TABLE operation_fences;
+    `);
+    seeded.pragma("user_version = 4");
+    seeded.close();
+
+    const raw = new Database(file);
+    raw.exec(`
+      CREATE TRIGGER operation_fences_append_only_delete
+      BEFORE DELETE ON audit
+      BEGIN SELECT RAISE(ABORT, 'untrusted pre-existing trigger'); END;
+    `);
+    raw.close();
+
+    assert.throws(() => openDb(file), /schema v5 migration.*operation_fences_append_only_delete/i);
+    const verify = new Database(file);
+    try {
+      assert.equal(verify.pragma("user_version", { simple: true }), 4);
+      assert.equal(verify.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='operation_fences'").get(), undefined);
+      const trigger = verify.prepare(
+        "SELECT sql FROM sqlite_master WHERE type='trigger' AND name='operation_fences_append_only_delete'",
+      ).get() as { sql: string } | undefined;
+      assert.ok(trigger);
+      assert.match(trigger.sql, /untrusted pre-existing trigger/i);
+    } finally {
+      verify.close();
+    }
+  });
+});
+
+test("schema v6 migration fails closed on a pre-existing receipt-fence guard name", () => {
+  withTempDb((file) => {
+    const seeded = openDb(file);
+    seeded.exec("DROP TRIGGER IF EXISTS operation_fences_block_existing_receipt");
+    seeded.pragma("user_version = 5");
+    seeded.close();
+
+    const raw = new Database(file);
+    raw.exec(`
+      CREATE TRIGGER operation_fences_block_existing_receipt
+      BEFORE INSERT ON audit
+      BEGIN SELECT RAISE(ABORT, 'untrusted pre-existing trigger'); END;
+    `);
+    raw.close();
+
+    assert.throws(() => openDb(file), /schema v6 migration.*operation_fences_block_existing_receipt/i);
+    const verify = new Database(file);
+    try {
+      assert.equal(verify.pragma("user_version", { simple: true }), 5);
+      const trigger = verify.prepare(
+        "SELECT sql FROM sqlite_master WHERE type='trigger' AND name='operation_fences_block_existing_receipt'",
+      ).get() as { sql: string } | undefined;
+      assert.ok(trigger);
+      assert.match(trigger.sql, /untrusted pre-existing trigger/i);
+    } finally {
+      verify.close();
+    }
+  });
+});
