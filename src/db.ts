@@ -140,6 +140,11 @@ function migrateToVersionOne(db: DB): void {
 
 function migrateToVersionTwo(db: DB): void {
   const transaction = db.transaction(() => {
+    assertNoReservedSchemaObjects(db, [
+      { type: "table", name: "idempotency_records" },
+      { type: "index", name: "idx_memories_active_org_project_created" },
+      { type: "index", name: "idx_idempotency_created" },
+    ], 2);
     assertNoReservedTriggerNames(db, ["audit_append_only_update", "audit_append_only_delete"], 2);
     const memoryColumns = tableColumns(db, "memories");
     const additions: Array<[string, string]> = [
@@ -336,6 +341,22 @@ function migrateToVersionFour(db: DB): void {
 }
 
 
+function assertNoReservedSchemaObjects(
+  db: DB,
+  objects: readonly { type: "table" | "index"; name: string }[],
+  version: number,
+): void {
+  const find = db.prepare("SELECT 1 FROM sqlite_master WHERE type = ? AND name = ?");
+  const collisions = objects
+    .filter(({ type, name }) => Boolean(find.get(type, name)))
+    .map(({ type, name }) => `${type}:${name}`);
+  if (collisions.length > 0) {
+    throw new Error(
+      `Schema v${version} migration found pre-existing reserved schema objects: ${collisions.join(", ")}. Migration stopped without changing schema version.`,
+    );
+  }
+}
+
 function assertNoReservedTriggerNames(db: DB, names: readonly string[], version: number): void {
   const find = db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'trigger' AND name = ?");
   const collisions = names.filter((name) => Boolean(find.get(name)));
@@ -348,6 +369,10 @@ function assertNoReservedTriggerNames(db: DB, names: readonly string[], version:
 
 function migrateToVersionFive(db: DB): void {
   const transaction = db.transaction(() => {
+    assertNoReservedSchemaObjects(db, [
+      { type: "table", name: "operation_fences" },
+      { type: "index", name: "idx_operation_fences_created" },
+    ], 5);
     assertNoReservedTriggerNames(db, [
       "operation_fences_tenant_scope_insert",
       "operation_fences_append_only_insert",
