@@ -176,7 +176,16 @@ test("version two migration fails closed on existing cross-tenant rows", () => {
       .run("user-a", "org-a", "a@example.invalid", "service");
     seeded.prepare("INSERT INTO projects(id,orgId,name) VALUES (?,?,?)")
       .run("project-b", "org-b", "B");
-    seeded.exec("DROP TRIGGER memories_tenant_scope_insert; DROP TRIGGER memories_tenant_scope_update;");
+    seeded.exec(`
+      DROP TRIGGER memories_tenant_scope_insert;
+      DROP TRIGGER memories_tenant_scope_update;
+      DROP TRIGGER audit_tenant_scope_insert;
+      DROP TRIGGER audit_tenant_scope_update;
+      DROP TRIGGER idempotency_tenant_scope_insert;
+      DROP TRIGGER idempotency_tenant_scope_update;
+      DROP TRIGGER users_tenant_scope_update;
+      DROP TRIGGER projects_tenant_scope_update;
+    `);
     seeded.prepare(`
       INSERT INTO memories (id,orgId,projectId,userId,type,content,tags)
       VALUES ('legacy-bad','org-a','project-b','user-a','decision','bad','[]')
