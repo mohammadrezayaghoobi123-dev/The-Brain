@@ -1067,3 +1067,25 @@ test("schema v5 migration fails closed on a pre-existing reserved index name", (
     }
   });
 });
+
+
+test("schema v2 migration fails closed on a pre-existing reserved idempotency index name", () => {
+  withTempDb((file) => {
+    seedSchemaVersionOneWithoutVersionTwoObjects(file);
+    const raw = new Database(file);
+    raw.exec("CREATE INDEX idx_idempotency_created ON audit(createdAt)");
+    raw.close();
+
+    assert.throws(() => openDb(file), /schema v2 migration.*idx_idempotency_created/i);
+    const verify = new Database(file);
+    try {
+      assert.equal(verify.pragma("user_version", { simple: true }), 1);
+      assert.equal(verify.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='idempotency_records'").get(), undefined);
+      const index = verify.prepare("SELECT sql FROM sqlite_master WHERE type='index' AND name='idx_idempotency_created'").get() as { sql: string } | undefined;
+      assert.ok(index);
+      assert.match(index.sql, /ON audit\(createdAt\)/i);
+    } finally {
+      verify.close();
+    }
+  });
+});
