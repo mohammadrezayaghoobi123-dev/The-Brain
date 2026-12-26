@@ -324,8 +324,27 @@ function migrateToVersionFour(db: DB): void {
 }
 
 
+function assertNoReservedTriggerNames(db: DB, names: readonly string[], version: number): void {
+  const find = db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'trigger' AND name = ?");
+  const collisions = names.filter((name) => Boolean(find.get(name)));
+  if (collisions.length > 0) {
+    throw new Error(
+      `Schema v${version} migration found pre-existing reserved trigger names: ${collisions.join(", ")}. Migration stopped without changing schema version.`,
+    );
+  }
+}
+
 function migrateToVersionFive(db: DB): void {
   const transaction = db.transaction(() => {
+    assertNoReservedTriggerNames(db, [
+      "operation_fences_tenant_scope_insert",
+      "operation_fences_append_only_insert",
+      "operation_fences_append_only_update",
+      "operation_fences_append_only_delete",
+      "idempotency_fence_blocks_receipt_insert",
+      "idempotency_fence_blocks_receipt_update",
+      "operation_fences_project_scope_update",
+    ], 5);
     db.exec(`
       CREATE TABLE IF NOT EXISTS operation_fences (
         id TEXT PRIMARY KEY,
@@ -400,6 +419,7 @@ function migrateToVersionFive(db: DB): void {
 
 function migrateToVersionSix(db: DB): void {
   const transaction = db.transaction(() => {
+    assertNoReservedTriggerNames(db, ["operation_fences_block_existing_receipt"], 6);
     const conflicts = (db.prepare(`
       SELECT COUNT(*) AS count
       FROM operation_fences AS f
