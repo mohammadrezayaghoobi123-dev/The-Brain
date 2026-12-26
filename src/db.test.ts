@@ -176,7 +176,16 @@ test("version two migration fails closed on existing cross-tenant rows", () => {
       .run("user-a", "org-a", "a@example.invalid", "service");
     seeded.prepare("INSERT INTO projects(id,orgId,name) VALUES (?,?,?)")
       .run("project-b", "org-b", "B");
-    seeded.exec("DROP TRIGGER memories_tenant_scope_insert; DROP TRIGGER memories_tenant_scope_update;");
+    seeded.exec(`
+      DROP TRIGGER memories_tenant_scope_insert;
+      DROP TRIGGER memories_tenant_scope_update;
+      DROP TRIGGER audit_tenant_scope_insert;
+      DROP TRIGGER audit_tenant_scope_update;
+      DROP TRIGGER idempotency_tenant_scope_insert;
+      DROP TRIGGER idempotency_tenant_scope_update;
+      DROP TRIGGER users_tenant_scope_update;
+      DROP TRIGGER projects_tenant_scope_update;
+    `);
     seeded.prepare(`
       INSERT INTO memories (id,orgId,projectId,userId,type,content,tags)
       VALUES ('legacy-bad','org-a','project-b','user-a','decision','bad','[]')
@@ -819,6 +828,97 @@ test("schema v6 migration fails closed on a pre-existing receipt-fence guard nam
       const trigger = verify.prepare(
         "SELECT sql FROM sqlite_master WHERE type='trigger' AND name='operation_fences_block_existing_receipt'",
       ).get() as { sql: string } | undefined;
+      assert.ok(trigger);
+      assert.match(trigger.sql, /untrusted pre-existing trigger/i);
+    } finally {
+      verify.close();
+    }
+  });
+});
+
+
+test("schema v2 migration fails closed on a pre-existing audit guard trigger name", () => {
+  withTempDb((file) => {
+    const seeded = openDb(file);
+    const triggers = seeded.prepare("SELECT name FROM sqlite_master WHERE type='trigger'").all() as Array<{ name: string }>;
+    for (const { name } of triggers) seeded.exec(`DROP TRIGGER "${name}"`);
+    seeded.exec("DROP TABLE operation_fences; DROP TABLE idempotency_records;");
+    seeded.pragma("user_version = 1");
+    seeded.close();
+
+    const raw = new Database(file);
+    raw.exec(`
+      CREATE TRIGGER audit_append_only_update
+      BEFORE UPDATE ON audit
+      BEGIN SELECT RAISE(ABORT, 'untrusted pre-existing trigger'); END;
+    `);
+    raw.close();
+
+    assert.throws(() => openDb(file), /schema v2 migration.*audit_append_only_update/i);
+    const verify = new Database(file);
+    try {
+      assert.equal(verify.pragma("user_version", { simple: true }), 1);
+      assert.equal(verify.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='idempotency_records'").get(), undefined);
+      const trigger = verify.prepare("SELECT sql FROM sqlite_master WHERE type='trigger' AND name='audit_append_only_update'").get() as { sql: string } | undefined;
+      assert.ok(trigger);
+      assert.match(trigger.sql, /untrusted pre-existing trigger/i);
+    } finally {
+      verify.close();
+    }
+  });
+});
+
+test("schema v3 migration fails closed on a pre-existing tenant guard trigger name", () => {
+  withTempDb((file) => {
+    const seeded = openDb(file);
+    const triggers = seeded.prepare("SELECT name FROM sqlite_master WHERE type='trigger'").all() as Array<{ name: string }>;
+    for (const { name } of triggers) seeded.exec(`DROP TRIGGER "${name}"`);
+    seeded.pragma("user_version = 2");
+    seeded.close();
+
+    const raw = new Database(file);
+    raw.exec(`
+      CREATE TRIGGER memories_tenant_scope_insert
+      BEFORE INSERT ON memories
+      BEGIN SELECT RAISE(ABORT, 'untrusted pre-existing trigger'); END;
+    `);
+    raw.close();
+
+    assert.throws(() => openDb(file), /schema v3 migration.*memories_tenant_scope_insert/i);
+    const verify = new Database(file);
+    try {
+      assert.equal(verify.pragma("user_version", { simple: true }), 2);
+      assert.equal((verify.prepare("SELECT COUNT(*) AS count FROM sqlite_master WHERE type='trigger' AND name LIKE '%tenant_scope%'").get() as { count: number }).count, 1);
+      const trigger = verify.prepare("SELECT sql FROM sqlite_master WHERE type='trigger' AND name='memories_tenant_scope_insert'").get() as { sql: string } | undefined;
+      assert.ok(trigger);
+      assert.match(trigger.sql, /untrusted pre-existing trigger/i);
+    } finally {
+      verify.close();
+    }
+  });
+});
+
+test("schema v4 migration fails closed on a pre-existing audit insert guard trigger name", () => {
+  withTempDb((file) => {
+    const seeded = openDb(file);
+    const triggers = seeded.prepare("SELECT name FROM sqlite_master WHERE type='trigger'").all() as Array<{ name: string }>;
+    for (const { name } of triggers) seeded.exec(`DROP TRIGGER "${name}"`);
+    seeded.pragma("user_version = 3");
+    seeded.close();
+
+    const raw = new Database(file);
+    raw.exec(`
+      CREATE TRIGGER audit_append_only_insert
+      BEFORE INSERT ON audit
+      BEGIN SELECT RAISE(ABORT, 'untrusted pre-existing trigger'); END;
+    `);
+    raw.close();
+
+    assert.throws(() => openDb(file), /schema v4 migration.*audit_append_only_insert/i);
+    const verify = new Database(file);
+    try {
+      assert.equal(verify.pragma("user_version", { simple: true }), 3);
+      const trigger = verify.prepare("SELECT sql FROM sqlite_master WHERE type='trigger' AND name='audit_append_only_insert'").get() as { sql: string } | undefined;
       assert.ok(trigger);
       assert.match(trigger.sql, /untrusted pre-existing trigger/i);
     } finally {
