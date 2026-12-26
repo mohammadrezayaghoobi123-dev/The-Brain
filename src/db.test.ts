@@ -1186,7 +1186,40 @@ test("schema v5 migration fails closed on a pre-existing reserved operation fenc
 
 test("schema v2 migration fails closed on a pre-existing reserved idempotency index name", () => {
   withTempDb((file) => {
-    seedSchemaVersionOneWithoutVersionTwoObjects(file);
+    const seeded = openDb(file);
+    seeded.exec(`
+      DROP TRIGGER audit_append_only_update;
+      DROP TRIGGER audit_append_only_delete;
+      DROP TRIGGER audit_append_only_insert;
+      DROP TRIGGER memories_tenant_scope_insert;
+      DROP TRIGGER memories_tenant_scope_update;
+      DROP TRIGGER audit_tenant_scope_insert;
+      DROP TRIGGER audit_tenant_scope_update;
+      DROP TRIGGER idempotency_tenant_scope_insert;
+      DROP TRIGGER idempotency_tenant_scope_update;
+      DROP TRIGGER users_tenant_scope_update;
+      DROP TRIGGER projects_tenant_scope_update;
+      DROP TRIGGER operation_fences_tenant_scope_insert;
+      DROP TRIGGER operation_fences_append_only_insert;
+      DROP TRIGGER operation_fences_append_only_update;
+      DROP TRIGGER operation_fences_append_only_delete;
+      DROP TRIGGER idempotency_fence_blocks_receipt_insert;
+      DROP TRIGGER idempotency_fence_blocks_receipt_update;
+      DROP TRIGGER operation_fences_project_scope_update;
+      DROP TRIGGER operation_fences_block_existing_receipt;
+      DROP TRIGGER projects_operation_fence_block_delete;
+      DROP TRIGGER projects_operation_fence_block_identity_update;
+      DROP TRIGGER projects_operation_fence_block_identity_insert;
+      DROP TRIGGER orgs_operation_fence_block_delete;
+      DROP TRIGGER orgs_operation_fence_block_identity_update;
+      DROP TRIGGER orgs_operation_fence_block_identity_insert;
+      DROP TABLE operation_fences;
+      DROP TABLE idempotency_records;
+      DROP INDEX idx_memories_active_org_project_created;
+      DROP INDEX IF EXISTS idx_idempotency_created;
+    `);
+    seeded.pragma("user_version = 1");
+    seeded.close();
     const raw = new Database(file);
     raw.exec("CREATE INDEX idx_idempotency_created ON audit(createdAt)");
     raw.close();
