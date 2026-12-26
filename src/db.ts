@@ -141,6 +141,11 @@ function migrateToVersionOne(db: DB): void {
 function migrateToVersionTwo(db: DB): void {
   const transaction = db.transaction(() => {
     assertNoReservedTriggerNames(db, ["audit_append_only_update", "audit_append_only_delete"], 2);
+    assertNoReservedSchemaObjects(db, [
+      { type: "table", name: "idempotency_records" },
+      { type: "index", name: "idx_memories_active_org_project_created" },
+      { type: "index", name: "idx_idempotency_created" },
+    ], 2);
     const memoryColumns = tableColumns(db, "memories");
     const additions: Array<[string, string]> = [
       ["summary", "TEXT"],
@@ -336,6 +341,27 @@ function migrateToVersionFour(db: DB): void {
 }
 
 
+function assertNoReservedSchemaObjects(
+  db: DB,
+  objects: readonly { type: "table" | "index"; name: string }[],
+  version: number,
+): void {
+  // SQLite treats a same-named view as an existing object for CREATE TABLE IF NOT EXISTS.
+  // Check views as well as tables for reserved table names, otherwise the DDL can no-op
+  // and a later migration statement may fail for the wrong reason (or leave partial intent).
+  const find = db.prepare(
+    "SELECT 1 FROM sqlite_master WHERE (type = ? OR (? = 'table' AND type = 'view')) AND name = ?",
+  );
+  const collisions = objects
+    .filter(({ type, name }) => Boolean(find.get(type, type, name)))
+    .map(({ type, name }) => `${type}:${name}`);
+  if (collisions.length > 0) {
+    throw new Error(
+      `Schema v${version} migration found pre-existing reserved schema objects: ${collisions.join(", ")}. Migration stopped without changing schema version.`,
+    );
+  }
+}
+
 function assertNoReservedTriggerNames(db: DB, names: readonly string[], version: number): void {
   const find = db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'trigger' AND name = ?");
   const collisions = names.filter((name) => Boolean(find.get(name)));
@@ -348,6 +374,10 @@ function assertNoReservedTriggerNames(db: DB, names: readonly string[], version:
 
 function migrateToVersionFive(db: DB): void {
   const transaction = db.transaction(() => {
+    assertNoReservedSchemaObjects(db, [
+      { type: "table", name: "operation_fences" },
+      { type: "index", name: "idx_operation_fences_created" },
+    ], 5);
     assertNoReservedTriggerNames(db, [
       "operation_fences_tenant_scope_insert",
       "operation_fences_append_only_insert",
