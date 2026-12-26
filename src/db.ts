@@ -346,9 +346,14 @@ function assertNoReservedSchemaObjects(
   objects: readonly { type: "table" | "index"; name: string }[],
   version: number,
 ): void {
-  const find = db.prepare("SELECT 1 FROM sqlite_master WHERE type = ? AND name = ?");
+  // SQLite treats a same-named view as an existing object for CREATE TABLE IF NOT EXISTS.
+  // Check views as well as tables for reserved table names, otherwise the DDL can no-op
+  // and a later migration statement may fail for the wrong reason (or leave partial intent).
+  const find = db.prepare(
+    "SELECT 1 FROM sqlite_master WHERE (type = ? OR (? = 'table' AND type = 'view')) AND name = ?",
+  );
   const collisions = objects
-    .filter(({ type, name }) => Boolean(find.get(type, name)))
+    .filter(({ type, name }) => Boolean(find.get(type, type, name)))
     .map(({ type, name }) => `${type}:${name}`);
   if (collisions.length > 0) {
     throw new Error(
