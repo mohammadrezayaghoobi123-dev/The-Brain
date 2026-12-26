@@ -140,6 +140,7 @@ function migrateToVersionOne(db: DB): void {
 
 function migrateToVersionTwo(db: DB): void {
   const transaction = db.transaction(() => {
+    assertNoReservedTriggerNames(db, ["audit_append_only_update", "audit_append_only_delete"], 2);
     const memoryColumns = tableColumns(db, "memories");
     const additions: Array<[string, string]> = [
       ["summary", "TEXT"],
@@ -196,6 +197,16 @@ function migrateToVersionTwo(db: DB): void {
 
 function migrateToVersionThree(db: DB): void {
   const transaction = db.transaction(() => {
+    assertNoReservedTriggerNames(db, [
+      "memories_tenant_scope_insert",
+      "memories_tenant_scope_update",
+      "audit_tenant_scope_insert",
+      "audit_tenant_scope_update",
+      "idempotency_tenant_scope_insert",
+      "idempotency_tenant_scope_update",
+      "users_tenant_scope_update",
+      "projects_tenant_scope_update",
+    ], 3);
     const memoryMismatches = (db.prepare(`
       SELECT COUNT(*) AS count
       FROM memories AS m
@@ -309,6 +320,7 @@ function migrateToVersionThree(db: DB): void {
 
 function migrateToVersionFour(db: DB): void {
   const transaction = db.transaction(() => {
+    assertNoReservedTriggerNames(db, ["audit_append_only_insert"], 4);
     // REPLACE may delete a conflicting row without firing DELETE triggers
     // when recursive_triggers is disabled on another SQLite connection.
     // Reject duplicate audit IDs before SQLite applies conflict resolution.
