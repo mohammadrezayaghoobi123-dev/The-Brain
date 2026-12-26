@@ -1092,3 +1092,93 @@ test("schema v5 migration fails closed on a pre-existing reserved index name", (
     }
   });
 });
+
+
+test("schema v2 migration fails closed on a pre-existing reserved idempotency view name", () => {
+  withTempDb((file) => {
+    const seeded = openDb(file);
+    seeded.exec(`
+      DROP TRIGGER audit_append_only_update;
+      DROP TRIGGER audit_append_only_delete;
+      DROP TRIGGER audit_append_only_insert;
+      DROP TRIGGER memories_tenant_scope_insert;
+      DROP TRIGGER memories_tenant_scope_update;
+      DROP TRIGGER audit_tenant_scope_insert;
+      DROP TRIGGER audit_tenant_scope_update;
+      DROP TRIGGER idempotency_tenant_scope_insert;
+      DROP TRIGGER idempotency_tenant_scope_update;
+      DROP TRIGGER users_tenant_scope_update;
+      DROP TRIGGER projects_tenant_scope_update;
+      DROP TRIGGER operation_fences_tenant_scope_insert;
+      DROP TRIGGER operation_fences_append_only_insert;
+      DROP TRIGGER operation_fences_append_only_update;
+      DROP TRIGGER operation_fences_append_only_delete;
+      DROP TRIGGER idempotency_fence_blocks_receipt_insert;
+      DROP TRIGGER idempotency_fence_blocks_receipt_update;
+      DROP TRIGGER operation_fences_project_scope_update;
+      DROP TRIGGER operation_fences_block_existing_receipt;
+      DROP TRIGGER projects_operation_fence_block_delete;
+      DROP TRIGGER projects_operation_fence_block_identity_update;
+      DROP TRIGGER projects_operation_fence_block_identity_insert;
+      DROP TRIGGER orgs_operation_fence_block_delete;
+      DROP TRIGGER orgs_operation_fence_block_identity_update;
+      DROP TRIGGER orgs_operation_fence_block_identity_insert;
+      DROP TABLE operation_fences;
+      DROP TABLE idempotency_records;
+      DROP INDEX idx_memories_active_org_project_created;
+      DROP INDEX idx_idempotency_created;
+      CREATE VIEW idempotency_records AS SELECT id FROM memories;
+    `);
+    const original = seeded.prepare("SELECT sql FROM sqlite_master WHERE type='view' AND name='idempotency_records'").get() as { sql: string };
+    seeded.pragma("user_version = 1");
+    seeded.close();
+
+    assert.throws(() => openDb(file), /schema v2 migration.*idempotency_records/i);
+    const verify = new Database(file);
+    try {
+      assert.equal(verify.pragma("user_version", { simple: true }), 1);
+      const view = verify.prepare("SELECT sql FROM sqlite_master WHERE type='view' AND name='idempotency_records'").get() as { sql: string } | undefined;
+      assert.deepEqual(view, original);
+    } finally {
+      verify.close();
+    }
+  });
+});
+
+test("schema v5 migration fails closed on a pre-existing reserved operation fence view name", () => {
+  withTempDb((file) => {
+    const seeded = openDb(file);
+    seeded.exec(`
+      DROP TRIGGER operation_fences_tenant_scope_insert;
+      DROP TRIGGER operation_fences_append_only_insert;
+      DROP TRIGGER operation_fences_append_only_update;
+      DROP TRIGGER operation_fences_append_only_delete;
+      DROP TRIGGER idempotency_fence_blocks_receipt_insert;
+      DROP TRIGGER idempotency_fence_blocks_receipt_update;
+      DROP TRIGGER operation_fences_project_scope_update;
+      DROP TRIGGER operation_fences_block_existing_receipt;
+      DROP TRIGGER projects_operation_fence_block_delete;
+      DROP TRIGGER projects_operation_fence_block_identity_update;
+      DROP TRIGGER projects_operation_fence_block_identity_insert;
+      DROP TRIGGER orgs_operation_fence_block_delete;
+      DROP TRIGGER orgs_operation_fence_block_identity_update;
+      DROP TRIGGER orgs_operation_fence_block_identity_insert;
+      DROP TABLE operation_fences;
+      DROP INDEX idx_operation_fences_created;
+      CREATE VIEW operation_fences AS SELECT id FROM audit;
+    `);
+    const original = seeded.prepare("SELECT sql FROM sqlite_master WHERE type='view' AND name='operation_fences'").get() as { sql: string };
+    seeded.pragma("user_version = 4");
+    seeded.close();
+
+    assert.throws(() => openDb(file), /schema v5 migration.*operation_fences/i);
+    const verify = new Database(file);
+    try {
+      assert.equal(verify.pragma("user_version", { simple: true }), 4);
+      const view = verify.prepare("SELECT sql FROM sqlite_master WHERE type='view' AND name='operation_fences'").get() as { sql: string } | undefined;
+      assert.deepEqual(view, original);
+    } finally {
+      verify.close();
+    }
+  });
+});
