@@ -778,6 +778,7 @@ test("schema v5 migration fails closed on a pre-existing terminalization trigger
       DROP TRIGGER IF EXISTS orgs_operation_fence_block_identity_update;
       DROP TRIGGER IF EXISTS orgs_operation_fence_block_identity_insert;
       DROP TABLE operation_fences;
+      DROP INDEX IF EXISTS idx_operation_fences_created;
     `);
     seeded.pragma("user_version = 4");
     seeded.close();
@@ -842,7 +843,12 @@ test("schema v2 migration fails closed on a pre-existing audit guard trigger nam
     const seeded = openDb(file);
     const triggers = seeded.prepare("SELECT name FROM sqlite_master WHERE type='trigger'").all() as Array<{ name: string }>;
     for (const { name } of triggers) seeded.exec(`DROP TRIGGER "${name}"`);
-    seeded.exec("DROP TABLE operation_fences; DROP TABLE idempotency_records;");
+    seeded.exec(`
+      DROP TABLE operation_fences;
+      DROP TABLE idempotency_records;
+      DROP INDEX IF EXISTS idx_memories_active_org_project_created;
+      DROP INDEX IF EXISTS idx_idempotency_created;
+    `);
     seeded.pragma("user_version = 1");
     seeded.close();
 
