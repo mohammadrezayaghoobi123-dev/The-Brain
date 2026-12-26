@@ -926,3 +926,127 @@ test("schema v4 migration fails closed on a pre-existing audit insert guard trig
     }
   });
 });
+
+
+function seedSchemaVersionOneWithoutVersionTwoObjects(file: string): void {
+  const seeded = openDb(file);
+  const triggers = seeded.prepare("SELECT name FROM sqlite_master WHERE type='trigger'").all() as Array<{ name: string }>;
+  for (const { name } of triggers) seeded.exec(`DROP TRIGGER "${name}"`);
+  seeded.exec(`
+    DROP TABLE operation_fences;
+    DROP TABLE idempotency_records;
+    DROP INDEX IF EXISTS idx_memories_active_org_project_created;
+    DROP INDEX IF EXISTS idx_idempotency_created;
+  `);
+  seeded.pragma("user_version = 1");
+  seeded.close();
+}
+
+function seedSchemaVersionFourWithoutVersionFiveObjects(file: string): void {
+  const seeded = openDb(file);
+  for (const name of [
+    "operation_fences_tenant_scope_insert",
+    "operation_fences_append_only_insert",
+    "operation_fences_append_only_update",
+    "operation_fences_append_only_delete",
+    "idempotency_fence_blocks_receipt_insert",
+    "idempotency_fence_blocks_receipt_update",
+    "operation_fences_project_scope_update",
+    "operation_fences_block_existing_receipt",
+    "projects_operation_fence_block_delete",
+    "projects_operation_fence_block_identity_update",
+    "projects_operation_fence_block_identity_insert",
+    "orgs_operation_fence_block_delete",
+    "orgs_operation_fence_block_identity_update",
+    "orgs_operation_fence_block_identity_insert",
+  ]) seeded.exec(`DROP TRIGGER IF EXISTS "${name}"`);
+  seeded.exec("DROP TABLE operation_fences");
+  seeded.pragma("user_version = 4");
+  seeded.close();
+}
+
+test("schema v2 migration fails closed on a pre-existing reserved idempotency table", () => {
+  withTempDb((file) => {
+    seedSchemaVersionOneWithoutVersionTwoObjects(file);
+    const raw = new Database(file);
+    raw.exec("CREATE TABLE idempotency_records (id TEXT PRIMARY KEY)");
+    raw.close();
+
+    assert.throws(() => openDb(file), /schema v2 migration.*idempotency_records/i);
+    const verify = new Database(file);
+    try {
+      assert.equal(verify.pragma("user_version", { simple: true }), 1);
+      assert.deepEqual(
+        verify.prepare("PRAGMA table_info(idempotency_records)").all().map((row: any) => row.name),
+        ["id"],
+      );
+      assert.equal(verify.prepare("SELECT 1 FROM sqlite_master WHERE type='index' AND name='idx_idempotency_created'").get(), undefined);
+    } finally {
+      verify.close();
+    }
+  });
+});
+
+test("schema v2 migration fails closed on a pre-existing reserved index name", () => {
+  withTempDb((file) => {
+    seedSchemaVersionOneWithoutVersionTwoObjects(file);
+    const raw = new Database(file);
+    raw.exec("CREATE INDEX idx_idempotency_created ON audit(createdAt)");
+    raw.close();
+
+    assert.throws(() => openDb(file), /schema v2 migration.*idx_idempotency_created/i);
+    const verify = new Database(file);
+    try {
+      assert.equal(verify.pragma("user_version", { simple: true }), 1);
+      assert.equal(verify.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='idempotency_records'").get(), undefined);
+      const index = verify.prepare("SELECT sql FROM sqlite_master WHERE type='index' AND name='idx_idempotency_created'").get() as { sql: string } | undefined;
+      assert.ok(index);
+      assert.match(index.sql, /ON audit\(createdAt\)/i);
+    } finally {
+      verify.close();
+    }
+  });
+});
+
+test("schema v5 migration fails closed on a pre-existing reserved operation_fences table", () => {
+  withTempDb((file) => {
+    seedSchemaVersionFourWithoutVersionFiveObjects(file);
+    const raw = new Database(file);
+    raw.exec("CREATE TABLE operation_fences (id TEXT PRIMARY KEY)");
+    raw.close();
+
+    assert.throws(() => openDb(file), /schema v5 migration.*operation_fences/i);
+    const verify = new Database(file);
+    try {
+      assert.equal(verify.pragma("user_version", { simple: true }), 4);
+      assert.deepEqual(
+        verify.prepare("PRAGMA table_info(operation_fences)").all().map((row: any) => row.name),
+        ["id"],
+      );
+      assert.equal(verify.prepare("SELECT 1 FROM sqlite_master WHERE type='index' AND name='idx_operation_fences_created'").get(), undefined);
+    } finally {
+      verify.close();
+    }
+  });
+});
+
+test("schema v5 migration fails closed on a pre-existing reserved index name", () => {
+  withTempDb((file) => {
+    seedSchemaVersionFourWithoutVersionFiveObjects(file);
+    const raw = new Database(file);
+    raw.exec("CREATE INDEX idx_operation_fences_created ON audit(createdAt)");
+    raw.close();
+
+    assert.throws(() => openDb(file), /schema v5 migration.*idx_operation_fences_created/i);
+    const verify = new Database(file);
+    try {
+      assert.equal(verify.pragma("user_version", { simple: true }), 4);
+      assert.equal(verify.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='operation_fences'").get(), undefined);
+      const index = verify.prepare("SELECT sql FROM sqlite_master WHERE type='index' AND name='idx_operation_fences_created'").get() as { sql: string } | undefined;
+      assert.ok(index);
+      assert.match(index.sql, /ON audit\(createdAt\)/i);
+    } finally {
+      verify.close();
+    }
+  });
+});
